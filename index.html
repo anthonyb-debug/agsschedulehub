@@ -692,6 +692,7 @@ body{font-family:var(--font)} .topbar h1{font-weight:800;letter-spacing:-.02em}
 .draft-note{margin:-6px 0 14px;padding:10px 14px;border-radius:10px;background:#FBF0DC;border:1px solid #F3D98A;color:#5A3A00;font-size:13px} :root[data-theme="dark"] .draft-note{background:#2b2312;border-color:#5a4520;color:#F2DFA9}
 .linkbtn{border:0;background:none;padding:0;color:var(--accent,#2563eb);font:inherit;font-size:12px;font-weight:600;cursor:pointer;text-decoration:underline}
 .bm-mode .check{display:flex;margin:6px 0}
+.lv-codes{margin-top:4px;flex-wrap:wrap;gap:6px 12px}.lv-codes b{font-size:12px;color:var(--muted)}.lvc{display:inline-block;font-style:normal;font-weight:800;font-size:10.5px;padding:1px 5px;border-radius:5px;margin-right:4px;background:#EDE4FB;color:#5B2A86}:root[data-theme="dark"] .lvc{background:#3b2a55;color:#E6D6FF}
 /* phones: agents get a bottom tab bar */
 .tabbar{display:none}
 @media (max-width:900px){
@@ -1117,10 +1118,16 @@ var AGSCore = (function () {
   // A month tab marked DRAFT (cell D1) is checked but not published.
   function gridIsDraft(aoa) { return /^\s*draft\s*$/i.test(s(((aoa || [])[0] || [])[3])); }
   function prevMonthOf(month) { var y = +month.slice(0, 4), m = +month.slice(5, 7) - 1; if (m < 1) { m = 12; y--; } return y + '-' + ('0' + m).slice(-2); }
+  // Leave in the schedule sheet: a short code per leave type. Approved leave is written into empty cells by the sync,
+  // and a code typed in a cell means "on leave, not scheduled" (never a shift).
+  var LEAVE_CODES = { 'VL': 'VL', 'SL': 'SL', 'Solo parent': 'SPL', 'Client Holiday': 'CH', 'Holiday off': 'HO', 'Paternity': 'PL', 'Maternity': 'ML', 'Magna Carta': 'MCL', 'Bereavement': 'BL', 'Other': 'LV' };
+  var LEAVE_CODE_LIST = ['VL', 'SL', 'SPL', 'CH', 'HO', 'PL', 'ML', 'MCL', 'BL', 'LV'];
+  function leaveCode(type) { return LEAVE_CODES[leaveTypeNow(type)] || 'LV'; }
+  function isLeaveCode(v) { var u = s(v).trim().toUpperCase(); return u === 'LEAVE' || LEAVE_CODE_LIST.indexOf(u) >= 0; }
   function gridPlan(aoa, month, data) {
     var rows = (aoa || []).map(function (r) { return (r || []).map(function (c) { return s(c).trim(); }); }), hi = -1;
     for (var i = 0; i < Math.min(rows.length, 6) && hi < 0; i++) if (/^agent$/i.test(rows[i][0] || '')) hi = i;
-    var out = { changes: [], problems: [], warnings: [], agents: 0 };
+    var out = { changes: [], problems: [], warnings: [], agents: 0, fill: [], leaveCells: [] };
     if (hi < 0) { out.problems.push({ cell: 'A1', reason: 'No header row starting with "Agent" was found.' }); return out; }
     var dim = daysInMonth(+month.slice(0, 4), +month.slice(5, 7)), dayCols = [];
     rows[hi].forEach(function (h, c) { if (c < 3) return; var m2 = /(\d{1,2})\s*$/.exec(h); if (m2 && +m2[1] >= 1 && +m2[1] <= dim) dayCols.push({ c: c, date: month + '-' + ('0' + m2[1]).slice(-2) }); });
@@ -1134,10 +1141,16 @@ var AGSCore = (function () {
       if (!a) { out.problems.push({ cell: 'A' + rowNo, agent: nm || eid, reason: 'Not on the roster: check the name and employee ID (Settings → Agents).' }); return; }
       out.agents++;
       dayCols.forEach(function (dc) {
-        var v = r[dc.c] || '', cell = colLetter(dc.c) + rowNo, cur = have[a.AgentID + '|' + dc.date], si = shiftInfo(v);
-        if (!si.valid) { out.problems.push({ cell: cell, agent: a.FullName, date: dc.date, value: v, reason: '"' + v + '" is not a shift. Write it like 9:00PM-6:00AM or 9p-6a, pick one from the list, or OFF.' }); return; }
+        var v = r[dc.c] || '', cell = colLetter(dc.c) + rowNo, cur = have[a.AgentID + '|' + dc.date], lv = onLeave[a.AgentID + '|' + dc.date];
+        if (isLeaveCode(v)) {   // a leave code: not scheduled that day
+          out.leaveCells.push({ cell: cell, code: v.toUpperCase() });
+          if (!lv) out.warnings.push({ cell: cell, agent: a.FullName, date: dc.date, value: v, reason: '"' + v + '" means leave, but there is no approved leave in the app for ' + a.FullName + ' on this day. Request and approve it in the app (Leave), or clear the cell.' });
+          v = '';
+        } else if (!v && lv) out.fill.push({ cell: cell, code: leaveCode(lv.LeaveType) });   // approved leave: the sync writes the code into the empty cell
+        var si = shiftInfo(v);
+        if (!si.valid) { out.problems.push({ cell: cell, agent: a.FullName, date: dc.date, value: v, reason: '"' + v + '" is not a shift. Write it like 9:00PM-6:00AM or 9p-6a, pick one from the list, OFF, or a leave code (VL, SL…).' }); return; }
         var label = si.blank ? '' : si.label, curLabel = cur ? shiftInfo(cur.Shift).label || '' : '';
-        if (label && label !== 'OFF' && onLeave[a.AgentID + '|' + dc.date]) out.warnings.push({ cell: cell, agent: a.FullName, date: dc.date, value: v, reason: 'On approved leave this day, but the sheet has a shift.' });
+        if (label && label !== 'OFF' && lv) out.warnings.push({ cell: cell, agent: a.FullName, date: dc.date, value: v, reason: 'On approved ' + leaveCode(lv.LeaveType) + ' this day. Type ' + leaveCode(lv.LeaveType) + ' (or leave it blank), not a shift.' });
         if (label === curLabel || (!cur && !label)) return;
         out.changes.push({ AgentID: a.AgentID, Date: dc.date, Shift: label, was: curLabel });
       });
@@ -1677,7 +1690,7 @@ var AGSCore = (function () {
     AgsError: AgsError, s: s, n: n, b: b, isIsoDate: isIsoDate, addDays: addDays, diffDays: diffDays, json: json, arr: arr, round: round, clone: clone, isEmail: isEmail, live: live, byKey: byKey, blank: blank, splitIds: splitIds,
     settingsWithDefaults: settingsWithDefaults, normRole: normRole, daysInMonth: daysInMonth, weekdayOf: weekdayOf,
     parseTime: parseTime, hm24: hm24, clock: clock, shiftInfo: shiftInfo, PHT_AHEAD: PHT_AHEAD, estMin: estMin, phtFromEst: phtFromEst, minutesIntoShift: minutesIntoShift, statusAt: statusAt, suggestBreaks: suggestBreaks, checkBreaks: checkBreaks, BREAK_RULES: BREAK_RULES,
-    leaveTypeNow: leaveTypeNow, patternShifts: patternShifts, gridIsDraft: gridIsDraft, prevMonthOf: prevMonthOf, placeBreaks: placeBreaks, findOverlaps: findOverlaps, awayIntervals: awayIntervals, leaveDates: leaveDates, activeLeave: activeLeave, leaveCounts: leaveCounts, gridPlan: gridPlan, gridTabName: gridTabName, gridTabMonth: gridTabMonth, colLetter: colLetter, dayLabel: dayLabel, shiftWords: shiftWords,
+    leaveTypeNow: leaveTypeNow, leaveCode: leaveCode, isLeaveCode: isLeaveCode, colLetter: colLetter, LEAVE_CODE_LIST: LEAVE_CODE_LIST, patternShifts: patternShifts, gridIsDraft: gridIsDraft, prevMonthOf: prevMonthOf, placeBreaks: placeBreaks, findOverlaps: findOverlaps, awayIntervals: awayIntervals, leaveDates: leaveDates, activeLeave: activeLeave, leaveCounts: leaveCounts, gridPlan: gridPlan, gridTabName: gridTabName, gridTabMonth: gridTabMonth, colLetter: colLetter, dayLabel: dayLabel, shiftWords: shiftWords,
     isAdmin: isAdmin, isTL: isTL, isAgentRole: isAgentRole, capabilities: capabilities, buildScope: buildScope, inScope: inScope,
     buildIndex: buildIndex, toCsv: toCsv, fmtRate: fmtRate, rate: rate,
     resolveUser: resolveUser, publicUser: publicUser, handle: handle, WRITE_ACTIONS: WRITE_ACTIONS, generateSynthetic: generateSynthetic,
@@ -2333,7 +2346,7 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
     "Sagun, Rae": "1dcNTFtWCI8TSejCkh63MMYJvnNwdN55A",
     "Padullano, Larinz": "1_px4OHpKx2SdIGM3wB3NM6XHC8HLXu5t",
     "Rapis, Samuel": "145mvS-xp6fuo-yWMYiSEQ0BIJcHtNWoi",
-    "Magbanua, Yuan Rubbie": "19rQzBv8EEYpKCH5tmaJCMp2YdNaUF_Xj",
+    "Magbanua, Rubie": "19rQzBv8EEYpKCH5tmaJCMp2YdNaUF_Xj",
     "Angel, Byron Jake": "1Nk1JBuEdoH26w_BiIiTFvS7z72hYxj2s",
     "Regla, Ma Cecilia": "1nvFU7jHRVlxvyXVFj5NELnvEnUhIid-h",
     "Lajo, Ella Mae": "18mpAaayLUqGVVFRxJNL0m1758KmbD2_L",
@@ -2540,7 +2553,7 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
     }
     var wk = mondayOf(S.today), pills = []; ensureMonth(wk.slice(0, 7)); ensureMonth(C.addDays(wk, 6).slice(0, 7));
     for (var i = 0; i < 7; i++) { var dd = C.addDays(wk, i), x = dayOf(a.AgentID, dd), lv = leaveOn(a.AgentID, dd), tn = lv && lv.Status === 'Approved' ? 'leave' : x ? shiftTone(x.Shift) || 'none' : 'none';
-      pills.push('<button class="pill-day pd-' + tn + (dd === S.today ? ' pd-today' : '') + '" data-act="nav" data-page="week"><span>' + wdShort(dd) + '</span><b>' + (+dd.slice(8, 10)) + '</b><small>' + esc(lv && lv.Status === 'Approved' ? 'VL' : x ? (C.shiftInfo(x.Shift).off ? 'OFF' : shiftShort(x.Shift).split('–')[0]) : '—') + '</small></button>'); }
+      pills.push('<button class="pill-day pd-' + tn + (dd === S.today ? ' pd-today' : '') + '" data-act="nav" data-page="week"><span>' + wdShort(dd) + '</span><b>' + (+dd.slice(8, 10)) + '</b><small>' + esc(lv && lv.Status === 'Approved' ? lvCode(lv) : x ? (C.shiftInfo(x.Shift).off ? 'OFF' : shiftShort(x.Shift).split('–')[0]) : '—') + '</small></button>'); }
     html += '<section class="sec"><div class="sec-h"><b>This week</b><button class="link" data-act="nav" data-page="week">See all</button></div><div class="pills7">' + pills.join('') + '</div></section>';
     var up = S.data.leaves.filter(function (l) { return C.live(l) && l.AgentID === a.AgentID && C.activeLeave(l) && C.leaveDates(l.Dates).slice(-1)[0] >= S.today; }).sort(function (p, q) { return p.Dates < q.Dates ? -1 : 1; })[0];
     if (up) html += '<button class="card-row" data-act="nav" data-page="leave"><span class="ic ic-leave" aria-hidden="true">' + icon('templates') + '</span><span class="cr-t"><b>Leave · ' + esc(rangeText(C.leaveDates(up.Dates))) + '</b><small>' + esc(up.LeaveType) + '</small></span>' + statusPill(up.Status) + '</button>';
@@ -2551,7 +2564,7 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
     var f = pf('week', { start: mondayOf(S.today) }), a = myAgent(); ensureMonth(f.start.slice(0, 7)); ensureMonth(C.addDays(f.start, 6).slice(0, 7));
     var cards = []; for (var i = 0; i < 7; i++) { var d = C.addDays(f.start, i), x = dayOf(a.AgentID, d), lv = leaveOn(a.AgentID, d), si = x ? C.shiftInfo(x.Shift) : null, tn = lv && lv.Status === 'Approved' ? 'leave' : x ? shiftTone(x.Shift) || 'none' : 'none';
       cards.push('<div class="wk-card' + (d === S.today ? ' is-today' : '') + '"><div class="wk-tile tile-' + tn + '"><span>' + wdShort(d) + '</span><b>' + (+d.slice(8, 10)) + '</b></div><div class="wk-body"><div class="wk-top"><b>' +
-        esc(lv && lv.Status === 'Approved' ? 'On leave' : !x ? 'Not published yet' : si.off ? 'Rest day' : shiftText(x.Shift)) + '</b>' + (d === S.today ? '<span class="chip chip-today">Today</span>' : lv ? '<span class="chip chip-leave">' + (lv.Status === 'Approved' ? 'VL' : 'VL requested') + '</span>' : x && !si.off ? '<span class="chip chip-' + shiftTone(x.Shift) + '">' + TONE_NAME[shiftTone(x.Shift)] + '</span>' : '') + '</div>' +
+        esc(lv && lv.Status === 'Approved' ? 'On leave: ' + lvName(lv) : !x ? 'Not published yet' : si.off ? 'Rest day' : shiftText(x.Shift)) + '</b>' + (d === S.today ? '<span class="chip chip-today">Today</span>' : lv ? '<span class="chip chip-leave">' + (lv.Status === 'Approved' ? lvCode(lv) : lvCode(lv) + ' requested') + '</span>' : x && !si.off ? '<span class="chip chip-' + shiftTone(x.Shift) + '">' + TONE_NAME[shiftTone(x.Shift)] + '</span>' : '') + '</div>' +
         (x && !si.off && !(lv && lv.Status === 'Approved') ? '<small class="est-line">' + esc(shiftEst(x.Shift)) + '</small>' + timeline(x, d === S.today ? relNow(x) : null) + '<small class="muted">' + esc(breakLine(x)) + ' (PHT)</small>' : lv ? '<small class="muted">' + esc(lv.LeaveType + (lv.Portion !== 'Full day' ? ' · ' + lv.Portion : '')) + '</small>' : '') +
         (x && x.PublishedAt && x.UpdatedAt > x.PublishedAt && x.UpdatedBy !== 'synthetic-seed' ? '<small class="g-warn">Changed ' + esc(fmtTs(x.UpdatedAt)) + '</small>' : '') + '</div></div>'); }
     return '<div class="agent-page"><div class="navrow"><button class="btn-sq" data-act="weekGo" data-d="-7" aria-label="Previous week">‹</button><b>' + esc((+f.start.slice(8, 10)) + ' ' + MONTHS[+f.start.slice(5, 7) - 1] + ' – ' + dLabel(C.addDays(f.start, 6)).slice(4)) + '</b><button class="btn-sq" data-act="weekGo" data-d="7" aria-label="Next week">›</button></div>' +
@@ -2567,7 +2580,7 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
     var f = pf('month', { m: S.today.slice(0, 7), sel: '' }), a = myAgent(); ensureMonth(f.m);
     var grid = monthGrid(f.m, function (d) {
       var x = dayOf(a.AgentID, d), lv = leaveOn(a.AgentID, d), tn = lv && lv.Status === 'Approved' ? 'leave' : x ? shiftTone(x.Shift) || 'none' : 'none';
-      return '<button class="mc tile-' + tn + (lv && lv.Status === 'Pending' ? ' mc-req' : '') + (d === S.today ? ' mc-today' : '') + (d === f.sel ? ' mc-sel' : '') + '" data-act="monthSel" data-d="' + d + '" aria-label="' + esc(dLabel(d) + ': ' + (lv ? 'leave ' + lv.Status.toLowerCase() : x ? shiftText(x.Shift) : 'not published')) + '"><b>' + (+d.slice(8, 10)) + '</b><small>' + esc(lv && lv.Status === 'Approved' ? 'VL' : x ? (C.shiftInfo(x.Shift).off ? 'OFF' : shiftShort(x.Shift).split('–')[0]) : '') + '</small></button>';
+      return '<button class="mc tile-' + tn + (lv && lv.Status === 'Pending' ? ' mc-req' : '') + (d === S.today ? ' mc-today' : '') + (d === f.sel ? ' mc-sel' : '') + '" data-act="monthSel" data-d="' + d + '" aria-label="' + esc(dLabel(d) + ': ' + (lv ? 'leave ' + lv.Status.toLowerCase() : x ? shiftText(x.Shift) : 'not published')) + '"><b>' + (+d.slice(8, 10)) + '</b><small>' + esc(lv && lv.Status === 'Approved' ? lvCode(lv) : x ? (C.shiftInfo(x.Shift).off ? 'OFF' : shiftShort(x.Shift).split('–')[0]) : '') + '</small></button>';
     });
     var sel = f.sel && f.sel.slice(0, 7) === f.m ? dayOf(a.AgentID, f.sel) : null;
     return '<div class="agent-page"><div class="navrow"><button class="btn-sq" data-act="monthGo" data-d="-1" aria-label="Previous month">‹</button><b>' + esc(monthLabel(f.m)) + '</b><button class="btn-sq" data-act="monthGo" data-d="1" aria-label="Next month">›</button></div>' +
@@ -2606,7 +2619,7 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
       var mine = r.AgentID === a.AgentID;
       return '<div class="sg2-row' + (mine ? ' is-me' : '') + (ri % 2 ? ' alt' : '') + '"><span class="sg2-a">' + avatar(r, 'av') + '<span><b>' + esc(r.FullName) + (mine ? ' (you)' : '') + '</b></span></span>' + dates.map(function (d) {
         var x = idx[r.AgentID + '|' + d], lv = off[r.AgentID + '|' + d], tn = lv ? 'leave' : x && x.Shift ? shiftTone(x.Shift) : 'none';
-        return '<button class="sg2-c tile-' + tn + (d === S.today ? ' is-today' : '') + (/Sat|Sun/.test(wdShort(d)) ? ' is-we' : '') + '" data-act="teamDay" data-a="' + esc(r.AgentID) + '" data-d="' + d + '" aria-label="' + esc(r.FullName + ', ' + dLabel(d) + ': ' + (lv ? 'on leave' : x && x.Shift ? shiftText(x.Shift) : 'not published')) + '">' + esc(lv ? 'VL' : x && x.Shift ? shiftShort(x.Shift) : '') + '</button>';
+        return '<button class="sg2-c tile-' + tn + (d === S.today ? ' is-today' : '') + (/Sat|Sun/.test(wdShort(d)) ? ' is-we' : '') + '" data-act="teamDay" data-a="' + esc(r.AgentID) + '" data-d="' + d + '" aria-label="' + esc(r.FullName + ', ' + dLabel(d) + ': ' + (lv ? 'on leave' : x && x.Shift ? shiftText(x.Shift) : 'not published')) + '">' + esc(lv ? lvCode(lv) : x && x.Shift ? shiftShort(x.Shift) : '') + '</button>';
       }).join('') + '</div>'; }).join('') + '</div>'; }).join('');
     return '<div class="team-page">' + head + '<section class="card card-flush"><div class="sg2-wrap"><div class="sg2">' + dh + body + '</div></div></section></div>';
   };
@@ -2759,7 +2772,7 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
       return '<div class="sg2-g"><div class="sg2-gh">' + esc(k) + '</div>' + list.map(function (a, ri) {
         return '<div class="sg2-row' + (ri % 2 ? ' alt' : '') + '"><span class="sg2-a">' + avatar(a, 'av') + '<span><b>' + esc(a.FullName) + '</b><small>' + esc(a.EmployeeID || '') + '</small></span></span>' + dates.map(function (d) {
           var x = dayOf(a.AgentID, d), lv = leaveOn(a.AgentID, d), ok = lv && lv.Status === 'Approved', tn = ok ? 'leave' : x && x.Shift ? shiftTone(x.Shift) : 'none', warn = x && C.checkBreaks(x).length;
-          return '<button class="sg2-c tile-' + tn + (lv && !ok ? ' mc-req' : '') + (d === S.today ? ' is-today' : '') + (/Sat|Sun/.test(wdShort(d)) ? ' is-we' : '') + '" data-act="editDay" data-a="' + esc(a.AgentID) + '" data-d="' + d + '" aria-label="' + esc(a.FullName + ', ' + dLabel(d) + ': ' + (ok ? 'on leave' : x && x.Shift ? shiftText(x.Shift) : 'no shift')) + '" title="' + esc(x && x.Shift ? shiftText(x.Shift) + ' PHT' + (shiftEst(x.Shift) ? '\n' + shiftEst(x.Shift) : '') + (breakLine(x) ? '\n' + breakLine(x) + ' (PHT)' : '') : 'No shift') + '">' + esc(ok ? 'VL' : x && x.Shift ? shiftShort(x.Shift) : '') + (warn ? '<i class="sg2-w" title="Breaks outside the rules">!</i>' : '') + '</button>';
+          return '<button class="sg2-c tile-' + tn + (lv && !ok ? ' mc-req' : '') + (d === S.today ? ' is-today' : '') + (/Sat|Sun/.test(wdShort(d)) ? ' is-we' : '') + '" data-act="editDay" data-a="' + esc(a.AgentID) + '" data-d="' + d + '" aria-label="' + esc(a.FullName + ', ' + dLabel(d) + ': ' + (ok ? 'on leave' : x && x.Shift ? shiftText(x.Shift) : 'no shift')) + '" title="' + esc(x && x.Shift ? shiftText(x.Shift) + ' PHT' + (shiftEst(x.Shift) ? '\n' + shiftEst(x.Shift) : '') + (breakLine(x) ? '\n' + breakLine(x) + ' (PHT)' : '') : 'No shift') + '">' + esc(ok ? lvCode(lv) : x && x.Shift ? shiftShort(x.Shift) : '') + (warn ? '<i class="sg2-w" title="Breaks outside the rules">!</i>' : '') + '</button>';
         }).join('') + '</div>';
       }).join('') + '<div class="sg2-row sg2-sum"><span>On shift · on leave</span>' + sums.map(function (x, i) { return '<span class="' + (dates[i] === S.today ? 'is-today' : '') + '">' + x + '</span>'; }).join('') + '</div></div>';
     }).join('');
@@ -3008,7 +3021,7 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
         var mine = opts.me && p.AgentID === opts.me;
         return '<div class="sg2-row' + (mine ? ' is-me' : '') + (ri % 2 ? ' alt' : '') + '" style="' + cols + '"><span class="sg2-a">' + avatar(p, 'av') + '<span><b>' + esc(p.FullName) + (mine ? ' (you)' : '') + '</b>' + (opts.staff && p.EmployeeID ? '<small>' + esc(p.EmployeeID) + '</small>' : '') + '</span></span>' + dates.map(function (d) {
           var x = opts.get(p.AgentID, d), lv = opts.leave(p.AgentID, d), ok = lv && lv.Status === 'Approved', tn = ok ? 'leave' : x && x.Shift ? shiftTone(x.Shift) : 'none', warn = opts.staff && x && C.checkBreaks(x).length;
-          var label = ok ? 'VL' : x && x.Shift ? (g.range === 'month' || g.dense ? shiftShort(x.Shift).split('–')[0] : shiftShort(x.Shift)) : '';
+          var label = ok ? lvCode(lv) : x && x.Shift ? (g.range === 'month' || g.dense ? shiftShort(x.Shift).split('–')[0] : shiftShort(x.Shift)) : '';
           return '<button class="sg2-c tile-' + tn + (lv && !ok ? ' mc-req' : '') + (d === S.today ? ' is-today' : '') + (/Sat|Sun/.test(wdShort(d)) ? ' is-we' : '') + (match(lv && !ok ? 'leave' : tn) ? '' : ' dim') + '" data-act="' + opts.act + '" data-a="' + esc(p.AgentID) + '" data-d="' + d + '" data-tip="' + esc(cellTip(p.FullName, d, x, lv)) + '" aria-label="' + esc(cellTip(p.FullName, d, x, lv).replace(/\n/g, '. ')) + '">' + esc(label) + (warn ? '<i class="sg2-w">!</i>' : '') + '</button>';
         }).join('') + '</div>';
       }).join('');
@@ -3022,7 +3035,12 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
     }).join('');
     return '<section class="card card-flush"><div class="sg2-wrap"><div class="sg2' + (g.dense ? ' dense' : '') + '" style="' + width + '">' + head + body + '</div></div></section>';
   }
-  function legend() { return '<div class="legend2"><span><i class="tile-day"></i>Day</span><span><i class="tile-mid"></i>Mid</span><span><i class="tile-night"></i>Night</span><span><i class="tile-off"></i>Rest day</span><span><i class="tile-leave"></i>Leave</span><span><i class="mc-req-k"></i>Leave requested</span><span class="muted">Hover a day for the breaks and lunch.</span></div>'; }
+  function legend() { return '<div class="legend2"><span><i class="tile-day"></i>Day</span><span><i class="tile-mid"></i>Mid</span><span><i class="tile-night"></i>Night</span><span><i class="tile-off"></i>Rest day</span><span><i class="tile-leave"></i>Leave</span><span><i class="mc-req-k"></i>Leave requested</span><span class="muted">Hover a day for the breaks and lunch.</span></div>' + leaveCodeLegend(); }
+  // Leave in the grids shows its type, as in the schedule sheet: VL, SL, SPL, CH, HO, PL, ML, MCL, BL, LV.
+  var LEAVE_FULL = { VL: 'Vacation Leave', SL: 'Sick Leave', SPL: 'Solo Parent Leave', CH: 'Client Holiday', HO: 'Holiday Off', PL: 'Paternity Leave', ML: 'Maternity Leave', MCL: 'Magna Carta Leave', BL: 'Bereavement Leave', LV: 'Other leave' };
+  function lvCode(lv) { return lv ? C.leaveCode(lv.LeaveType) : ''; }
+  function lvName(lv) { var c = lvCode(lv); return (LEAVE_FULL[c] || 'Leave') + ' (' + c + ')'; }
+  function leaveCodeLegend() { return '<div class="legend2 lv-codes"><b>Leave codes</b>' + C.LEAVE_CODE_LIST.map(function (c) { return '<span><i class="lvc">' + c + '</i>' + esc(LEAVE_FULL[c]) + '</span>'; }).join('') + '</div>'; }
   function rangeLabel(dates) { return gridState().range === 'month' ? monthLabel(dates[0].slice(0, 7)) : dLabel(dates[0]) + ' – ' + dLabel(dates[dates.length - 1]); }
   function stepStart(start, dir) { var g = gridState(); if (dir === 0) return g.range === 'month' ? S.today.slice(0, 7) + '-01' : mondayOf(S.today); if (g.range === 'month') return monthAdd(start.slice(0, 7), dir) + '-01'; return C.addDays(start, dir * (g.range === '1w' ? 7 : 14)); }
   function normStart(start) { return gridState().range === 'month' ? start.slice(0, 7) + '-01' : mondayOf(start); }
@@ -3059,7 +3077,7 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
   ACT.printWeek = function () {
     var f = S.f.schedule || { start: mondayOf(S.today) }, start = gridState().range === 'month' ? mondayOf(S.today) : f.start, dates = []; for (var i = 0; i < 7; i++) dates.push(C.addDays(start, i));
     var ags = scopedAgents(), groups = {}, order = []; ags.forEach(function (p) { if (!groups[p.CampaignID]) { groups[p.CampaignID] = []; order.push(p.CampaignID); } groups[p.CampaignID].push(p); });
-    var cell = function (p, d) { var lv = leaveOn(p.AgentID, d), x = dayOf(p.AgentID, d); if (lv && lv.Status === 'Approved') return '<td class="lv">VL</td>'; if (!x || !x.Shift) return '<td></td>'; var si = C.shiftInfo(x.Shift); return si.off ? '<td class="off">OFF</td>' : '<td><b>' + esc(shiftShort(x.Shift)) + '</b><small>' + esc([x.Break1, x.Lunch, x.Break2].map(function (t) { return t ? C.clock(t).replace(':00', '') : ''; }).filter(Boolean).join(' · ')) + '</small></td>'; };
+    var cell = function (p, d) { var lv = leaveOn(p.AgentID, d), x = dayOf(p.AgentID, d); if (lv && lv.Status === 'Approved') return '<td class="lv" title="' + esc(lvName(lv)) + '">' + esc(lvCode(lv)) + '</td>'; if (!x || !x.Shift) return '<td></td>'; var si = C.shiftInfo(x.Shift); return si.off ? '<td class="off">OFF</td>' : '<td><b>' + esc(shiftShort(x.Shift)) + '</b><small>' + esc([x.Break1, x.Lunch, x.Break2].map(function (t) { return t ? C.clock(t).replace(':00', '') : ''; }).filter(Boolean).join(' · ')) + '</small></td>'; };
     var html = '<!doctype html><html><head><meta charset="utf-8"><title>Schedule ' + esc(dLabel(dates[0]) + ' – ' + dLabel(dates[6])) + '</title><style>body{font-family:Arial,Helvetica,sans-serif;color:#172033;margin:18px}h1{font-size:18px;margin:0 0 2px}p{margin:0 0 12px;color:#5F6B7E;font-size:12px}table{border-collapse:collapse;width:100%;margin-bottom:16px;font-size:11.5px}th,td{border:1px solid #D5DCE6;padding:5px 6px;text-align:center}th{background:#F1F4F9}td:first-child,th:first-child{text-align:left;white-space:nowrap}td small{display:block;color:#5F6B7E;font-size:9.5px}.off{color:#8A94A6}.lv{background:#DFF5EA;color:#176840;font-weight:bold}h2{font-size:14px;margin:12px 0 6px}@media print{body{margin:8mm}}</style></head><body>' +
       '<h1>AGS Schedules · ' + esc(dLabel(dates[0]) + ' – ' + dLabel(dates[6]) + ' ' + dates[6].slice(0, 4)) + '</h1><p>Shift times PHT, with break · lunch · break. Printed ' + esc(fmtTs(new Date().toISOString())) + '.</p>' +
       order.map(function (cid) { return '<h2>' + esc(campName(cid)) + '</h2><table><thead><tr><th>Agent</th>' + dates.map(function (d) { return '<th>' + esc(dLabel(d)) + '</th>'; }).join('') + '</tr></thead><tbody>' + groups[cid].map(function (p) { return '<tr><td>' + esc(p.FullName) + '</td>' + dates.map(function (d) { return cell(p, d); }).join('') + '</tr>'; }).join('') + '</tbody></table>'; }).join('') +
