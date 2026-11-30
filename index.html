@@ -1117,7 +1117,8 @@ var AGSCore = (function () {
     return out;
   }
   // A month tab marked DRAFT (cell D1) is checked but not published.
-  function gridIsDraft(aoa) { return /^\s*draft\s*$/i.test(s(((aoa || [])[0] || [])[3])); }
+  // the Status cell (DRAFT / READY) is found in the first row, wherever it is (D1 before the Campaign column was added, E1 after)
+  function gridIsDraft(aoa) { return ((aoa || [])[0] || []).slice(0, 12).some(function (c) { return /^\s*draft\s*$/i.test(s(c)); }); }
   function prevMonthOf(month) { var y = +month.slice(0, 4), m = +month.slice(5, 7) - 1; if (m < 1) { m = 12; y--; } return y + '-' + ('0' + m).slice(-2); }
   // Leave in the schedule sheet: a short code per leave type. Approved leave is written into empty cells by the sync,
   // and a code typed in a cell means "on leave, not scheduled" (never a shift).
