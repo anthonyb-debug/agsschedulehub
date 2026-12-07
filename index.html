@@ -777,6 +777,7 @@ body{font-family:var(--font)} .topbar h1{font-weight:800;letter-spacing:-.02em}
 .pf-sign .row{display:grid;grid-template-columns:2fr 1fr;gap:10px}
 .pf-foot{margin-top:10px;border-top:1px solid #C9D1DC;padding-top:4px;font-size:7.5pt;color:#555;display:flex;justify-content:space-between}
 .pf-more{font-size:8pt;color:#555;font-style:italic}
+.staff-pill{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700;background:#EEE8FE;color:#5B3FB8;vertical-align:1px}.lvn.lvn-staff{border-style:dashed}
 </style>
 </head>
 <body>
@@ -797,9 +798,9 @@ var AGSCore = (function () {
 
   // ------------------------------------------------------------------ roles
   // Admin / WFM: every campaign. Team lead: their own team. Agent: their own schedule and leave.
-  var ROLES = { ADMIN: 'ADMIN', TL: 'TEAM_LEAD', AGENT: 'AGENT' };
-  var ROLE_LABELS = { ADMIN: 'Admin / WFM', TEAM_LEAD: 'Team lead', AGENT: 'Agent' };
-  var ASSIGNABLE_ROLES = ['ADMIN', 'TEAM_LEAD', 'AGENT'];
+  var ROLES = { ADMIN: 'ADMIN', TL: 'TEAM_LEAD', AGENT: 'AGENT', QA: 'QA' };   // QA: files their own leave only
+  var ROLE_LABELS = { ADMIN: 'Admin / WFM', TEAM_LEAD: 'Team lead', AGENT: 'Agent', QA: 'QA' };
+  var ASSIGNABLE_ROLES = ['ADMIN', 'TEAM_LEAD', 'AGENT', 'QA'];
   var CAMPAIGN_ROLES = [];
 
   // ------------------------------------------------------------------ lists
@@ -823,7 +824,7 @@ var AGSCore = (function () {
     Agents: ['AgentID', 'EmployeeID', 'FullName', 'Email', 'CampaignID', 'TeamLeadID', 'Status', 'Notes', 'PhotoUrl'].concat(META),
     // one row per agent per scheduled day; break times are clock times (HH:MM, 24-hour)
     Days: ['DayID', 'AgentID', 'Date', 'Shift', 'Break1', 'Lunch', 'Break2', 'CampaignID', 'TeamLeadID', 'Published', 'PublishedAt', 'Notes'].concat(META),
-    Leaves: ['LeaveID', 'AgentID', 'CampaignID', 'TeamLeadID', 'Email', 'Dates', 'Portion', 'LeaveType', 'OtherType', 'Reason', 'Status', 'FirstApprover', 'SecondApprover', 'DecidedBy', 'DecidedAt', 'DecisionNote'].concat(META),
+    Leaves: ['LeaveID', 'AgentID', 'CampaignID', 'TeamLeadID', 'Email', 'Dates', 'Portion', 'LeaveType', 'OtherType', 'Reason', 'Status', 'FirstApprover', 'SecondApprover', 'DecidedBy', 'DecidedAt', 'DecisionNote', 'StaffEmail', 'StaffName', 'StaffRole'].concat(META),
     // in-app notifications for agents (leave decisions, schedule changes)
     Notifications: ['NotifID', 'AgentID', 'Kind', 'Title', 'Body', 'Read', 'RefDate'].concat(META),
     Users: ['UserID', 'Email', 'DisplayName', 'Role', 'TeamLeadID', 'AgentID', 'Active'].concat(META),
@@ -874,7 +875,7 @@ var AGSCore = (function () {
   function blank(entity) { var o = {}; SCHEMA[ENTITIES[entity].sheet].forEach(function (h) { o[h] = ''; }); return o; }
   function splitIds(v) { return s(v).split(',').map(function (x) { return x.trim(); }).filter(Boolean); }
   function settingsWithDefaults(st) { var out = {}; Object.keys(DEFAULT_SETTINGS).forEach(function (k) { out[k] = DEFAULT_SETTINGS[k][0]; }); Object.keys(st || {}).forEach(function (k) { out[k] = s(st[k]); }); return out; }
-  function normRole(r) { return r === 'OPS_MANAGER' ? 'ADMIN' : r; }
+  function normRole(r) { r = String(r || '').toUpperCase().replace(/\s+/g, '_'); return r === 'OPS_MANAGER' ? 'ADMIN' : r === 'QA_ANALYST' ? 'QA' : r; }
   // Week of month as used by the QA team: days 1–7 = week 1, 8–14 = week 2, ... 29–31 = week 5.
   function weekOfMonth(d) { return isIsoDate(d) ? Math.min(5, Math.ceil(+d.slice(8, 10) / 7)) : null; }
   function periodOf(d) { return isIsoDate(d) ? { year: +d.slice(0, 4), month: +d.slice(5, 7), week: weekOfMonth(d) } : null; }
@@ -1123,13 +1124,14 @@ var AGSCore = (function () {
   // Leave in the schedule sheet: a short code per leave type. Approved leave is written into empty cells by the sync,
   // and a code typed in a cell means "on leave, not scheduled" (never a shift).
   var LEAVE_CODES = { 'VL': 'VL', 'SL': 'SL', 'Solo parent': 'SPL', 'Client Holiday': 'CH', 'Holiday off': 'HO', 'Paternity': 'PL', 'Maternity': 'ML', 'Magna Carta': 'MCL', 'Bereavement': 'BL', 'Other': 'LV' };
+  var LEAVE_NOTE = 'Shift before the approved leave: ';   // cell note: the shift a leave code replaced (put back if the leave is cancelled)
   var LEAVE_CODE_LIST = ['VL', 'SL', 'SPL', 'CH', 'HO', 'PL', 'ML', 'MCL', 'BL', 'LV'];
   function leaveCode(type) { return LEAVE_CODES[leaveTypeNow(type)] || 'LV'; }
   function isLeaveCode(v) { var u = s(v).trim().toUpperCase(); return u === 'LEAVE' || LEAVE_CODE_LIST.indexOf(u) >= 0; }
   function gridPlan(aoa, month, data) {
     var rows = (aoa || []).map(function (r) { return (r || []).map(function (c) { return s(c).trim(); }); }), hi = -1;
     for (var i = 0; i < Math.min(rows.length, 6) && hi < 0; i++) if (/^agent$/i.test(rows[i][0] || '')) hi = i;
-    var out = { changes: [], problems: [], warnings: [], agents: 0, fill: [], leaveCells: [] };
+    var out = { changes: [], problems: [], warnings: [], agents: 0, fill: [], leaveCells: [], restore: [] };
     if (hi < 0) { out.problems.push({ cell: 'A1', reason: 'No header row starting with "Agent" was found.' }); return out; }
     var dim = daysInMonth(+month.slice(0, 4), +month.slice(5, 7)), dayCols = [];
     rows[hi].forEach(function (h, c) { if (c < 3) return; var m2 = /(\d{1,2})\s*$/.exec(h); if (m2 && +m2[1] >= 1 && +m2[1] <= dim) dayCols.push({ c: c, date: month + '-' + ('0' + m2[1]).slice(-2) }); });
@@ -1144,8 +1146,14 @@ var AGSCore = (function () {
       out.agents++;
       dayCols.forEach(function (dc) {
         var v = r[dc.c] || '', cell = colLetter(dc.c) + rowNo, cur = have[a.AgentID + '|' + dc.date], lv = onLeave[a.AgentID + '|' + dc.date];
-        if (isLeaveCode(v)) {   // a leave code: not scheduled that day
+        // a cell the sync changed to a leave code keeps the shift it replaced in its note, to put back if the leave ends
+        var nt = s(((data.notes || [])[rowNo - 1] || [])[dc.c]), was = nt.indexOf(LEAVE_NOTE) === 0 ? nt.slice(LEAVE_NOTE.length).trim() : '';
+        var vi = !isLeaveCode(v) && v ? shiftInfo(v) : null;
+        if (isLeaveCode(v) && !lv && was && shiftInfo(was).valid) { out.restore.push({ cell: cell, shift: was }); v = was; }   // leave cancelled or declined: the shift comes back
+        else if (lv && vi && vi.valid && !vi.off && !vi.blank) { out.fill.push({ cell: cell, code: leaveCode(lv.LeaveType), was: v }); return; }   // approved leave replaces the shift in the sheet; the app keeps the shift record (the Attendance Hub counts the leave in its minutes)
+        else if (isLeaveCode(v)) {   // a leave code: not scheduled that day
           out.leaveCells.push({ cell: cell, code: v.toUpperCase() });
+          if (lv) return;   // on approved leave: nothing to change in the app
           if (!lv) out.warnings.push({ cell: cell, agent: a.FullName, date: dc.date, value: v, reason: '"' + v + '" means leave, but there is no approved leave in the app for ' + a.FullName + ' on this day. Request and approve it in the app (Leave), or clear the cell.' });
           v = '';
         } else if (!v && lv) out.fill.push({ cell: cell, code: leaveCode(lv.LeaveType) });   // approved leave: the sync writes the code into the empty cell
@@ -1172,10 +1180,14 @@ var AGSCore = (function () {
   function isAdmin(u) { return !!u && u.role === ROLES.ADMIN; }
   function isTL(u) { return !!u && u.role === ROLES.TL; }
   function isAgentRole(u) { return !!u && u.role === ROLES.AGENT; }
-  function capabilities(u) { var a = isAdmin(u), t = isTL(u); return { editSchedule: a || t, publish: a || t, approveLeave: a || t, requestLeave: !!u, manageRoster: a, manageUsers: a, viewSettings: a, viewAudit: a, manageSync: a, archive: a, export: a || t }; }
+  function isQA(u) { return !!u && u.role === ROLES.QA; }
+  // Staff leave: a team lead's or QA's own leave (no agent). Only Admins approve it; only its owner and Admins see it.
+  function isStaffLeave(r) { return !!r && !!s(r.StaffEmail); }
+  function staffKey(email) { return 'staff:' + s(email).toLowerCase(); }   // notifications for staff use this instead of an AgentID
+  function capabilities(u) { var a = isAdmin(u), t = isTL(u); return { ownLeave: t || isQA(u), notifications: isAgentRole(u) || t || isQA(u), viewBreaks: !isQA(u), editSchedule: a || t, publish: a || t, approveLeave: a || t, requestLeave: !!u, manageRoster: a, manageUsers: a, viewSettings: a, viewAudit: a, manageSync: a, archive: a, export: a || t }; }
   function buildScope(repo, u) {
     if (isAdmin(u)) return { all: true };
-    var sc = { all: false, camps: {}, agents: {}, tls: {} };
+    var sc = { all: false, camps: {}, agents: {}, tls: {}, email: s(u && u.email).toLowerCase() };
     if (isTL(u)) {
       var me = u.teamLeadId; if (!me) return sc; sc.tls[me] = true;
       var tl = repo.get('teamLeads', me); if (tl) splitIds(tl.CampaignIDs).forEach(function (c) { sc.camps[c] = true; });
@@ -1190,6 +1202,7 @@ var AGSCore = (function () {
     if (!r) return false; if (sc.all) return true;
     if (entity === 'campaigns') return !!sc.camps[r.CampaignID];
     if (entity === 'teamLeads') return !!sc.tls[r.TeamLeadID];
+    if (entity === 'leaves' && isStaffLeave(r)) return s(r.StaffEmail).toLowerCase() === sc.email;   // staff leave: the owner (Admins see all)
     return !!sc.agents[r.AgentID];
   }
 
@@ -1271,7 +1284,8 @@ var AGSCore = (function () {
   H.bootstrap = { fn: function (ctx, p) {
     var out = {}, w = defaultWindow(ctx.today);
     ['campaigns', 'teamLeads', 'agents', 'leaves'].forEach(function (e) { out[e] = ctx.repo.all(e).filter(function (r) { return live(r) && ctx.visible(e, r); }); });
-    out.notifications = isAgentRole(ctx.user) ? ctx.repo.all('notifications').filter(function (r) { return live(r) && r.AgentID === ctx.user.agentId && s(r.CreatedAt).slice(0, 10) >= addDays(ctx.today, -60); }) : [];
+    var nkey = isAgentRole(ctx.user) ? ctx.user.agentId : staffKey(ctx.user.email);
+    out.notifications = capabilities(ctx.user).notifications ? ctx.repo.all('notifications').filter(function (r) { return live(r) && r.AgentID === nkey && s(r.CreatedAt).slice(0, 10) >= addDays(ctx.today, -60); }) : [];
     // leave counts per campaign and day (no names) so everyone can see which days are already full
     out.leaveLoad = {}; ctx.repo.all('leaves').forEach(function (r) { if (!activeLeave(r) || !(ctx.scope().all || ctx.scope().camps[r.CampaignID])) return; leaveDates(r.Dates).forEach(function (d) { var k = r.CampaignID + '|' + d; out.leaveLoad[k] = (out.leaveLoad[k] || 0) + 1; }); });
     out.days = dayWindow(ctx, w.from, w.to); out.window = w;
@@ -1329,9 +1343,9 @@ var AGSCore = (function () {
   }
   function breakText(d) { var p2 = []; if (d.Break1) p2.push('break ' + clock(d.Break1)); if (d.Lunch) p2.push('lunch ' + clock(d.Lunch)); if (d.Break2) p2.push('break ' + clock(d.Break2)); return p2.join(', ') + (p2.length ? ' PHT' : ''); }
   H.markNotificationsRead = { write: true, fn: function (ctx, p) {
-    if (!isAgentRole(ctx.user)) return { changed: {} };
-    var ids = Array.isArray(p.ids) ? p.ids : null;
-    ctx.list('notifications', function (r) { return r.AgentID === ctx.user.agentId && !b(r.Read) && (!ids || ids.indexOf(r.NotifID) >= 0); }).forEach(function (r) { ctx.update('notifications', r.NotifID, { Read: 'TRUE' }, r.RecordVersion, 'NOTIFY_READ', { internal: true }); });
+    if (!capabilities(ctx.user).notifications) return { changed: {} };
+    var ids = Array.isArray(p.ids) ? p.ids : null, key = isAgentRole(ctx.user) ? ctx.user.agentId : staffKey(ctx.user.email);
+    ctx.list('notifications', function (r) { return r.AgentID === key && !b(r.Read) && (!ids || ids.indexOf(r.NotifID) >= 0); }).forEach(function (r) { ctx.update('notifications', r.NotifID, { Read: 'TRUE' }, r.RecordVersion, 'NOTIFY_READ', { internal: true }); });
   } };
   // The live app reads the schedule Google Sheet in Apps Script (Code.gs); this core action only exists for the demo.
   H.prepareGridMonth = { fn: function (ctx) { if (!isAdmin(ctx.user)) forbid('Only Admins prepare a month.'); throw AgsError('VALIDATION', 'Preparing a month runs on the live app only (it creates a tab in the schedule sheet).'); } };
@@ -1448,6 +1462,7 @@ var AGSCore = (function () {
 
   // ---------- leave ----------
   H.requestLeave = { write: true, fn: function (ctx, p) {
+    if (p.self) return requestStaffLeave(ctx, p);
     var errors = {}, f = sanitize('leaves', p.record || {}, errors, ''), aid = isAgentRole(ctx.user) ? ctx.user.agentId : f.AgentID;
     if (!isAgentRole(ctx.user) && !capabilities(ctx.user).approveLeave) forbid('Not allowed.');
     var a = aid ? ctx.find('agents', aid) : null; if (!a || a.ArchivedAt || !ctx.visible('agents', a)) errors.AgentID = 'Select the agent.';
@@ -1465,21 +1480,41 @@ var AGSCore = (function () {
       Reason: f.Reason || '', Status: 'Pending', FirstApprover: tl ? tl.FullName : '', SecondApprover: s(ctx.settings.SecondApprover) }, 'LEAVE_REQUESTED');
     ctx.primary = { entity: 'leaves', id: rec.LeaveID }; var r = ctx.result(); r.full = full; return r;
   } };
+  // A team lead's or QA's own leave: no agent, no shifts; approved by an Admin only.
+  function requestStaffLeave(ctx, p) {
+    if (!capabilities(ctx.user).ownLeave) forbid('Only team leads and QA file their own leave here.');
+    var errors = {}, r0 = p.record || {}, f = sanitize('leaves', { Portion: r0.Portion, LeaveType: r0.LeaveType, OtherType: r0.OtherType, Reason: r0.Reason }, errors, ''), dates = leaveDates(r0.Dates);
+    if (!dates.length) errors.Dates = 'Choose the leave date(s).'; else if (dates.length > 31) errors.Dates = 'Request at most 31 days at once.';
+    else if (dates[0] < addDays(ctx.today, -60)) errors.Dates = 'Dates more than 60 days ago cannot be requested.';
+    requireFields(errors, f, ['Portion', 'LeaveType'], '');
+    if (f.LeaveType === 'Other' && s(f.OtherType).length < 2) errors.OtherType = 'Say which type of leave.';
+    failIf(errors);
+    var me = ctx.user.email, dup = ctx.list('leaves', function (r) { return isStaffLeave(r) && s(r.StaffEmail).toLowerCase() === me && activeLeave(r) && leaveDates(r.Dates).some(function (d) { return dates.indexOf(d) >= 0; }); })[0];
+    if (dup) throw AgsError('VALIDATION', 'Some fields need attention.', { fields: { Dates: 'Already requested in ' + dup.LeaveID + ' (' + dup.Status.toLowerCase() + ').' } });
+    var rec = ctx.insert('leaves', { AgentID: '', CampaignID: '', TeamLeadID: ctx.user.teamLeadId || '', Email: me, StaffEmail: me, StaffName: ctx.user.displayName, StaffRole: ROLE_LABELS[ctx.user.role] || ctx.user.role,
+      Dates: dates.join(','), Portion: f.Portion, LeaveType: f.LeaveType, OtherType: f.LeaveType === 'Other' ? f.OtherType : '', Reason: f.Reason || '', Status: 'Pending', FirstApprover: 'Admin', SecondApprover: '' }, 'LEAVE_REQUESTED');
+    ctx.primary = { entity: 'leaves', id: rec.LeaveID }; return ctx.result();
+  }
   H.decideLeave = { write: true, fn: function (ctx, p) {
     if (!capabilities(ctx.user).approveLeave) forbid('Only team leads and Admins approve leave.');
     var cur = ctx.get('leaves', p.id); checkVersion('leaves', cur, p.expectedVersion);
+    if (isStaffLeave(cur) && !isAdmin(ctx.user)) forbid('Leave for team leads and QA is approved by an Admin.');
     if (['Approved', 'Declined'].indexOf(p.decision) < 0) throw AgsError('VALIDATION', 'Choose Approved or Declined.');
     if (cur.Status === 'Cancelled') throw AgsError('VALIDATION', 'This request was cancelled.');
     var note = s(p.note).replace(CTRL_RE, '').trim().slice(0, 1000);
     if (p.decision === 'Declined' && note.length < 3) throw AgsError('VALIDATION', 'Some fields need attention.', { fields: { note: 'Say why it is declined.' } });
     ctx.update('leaves', cur.LeaveID, { Status: p.decision, DecidedBy: ctx.user.displayName, DecidedAt: ctx.now, DecisionNote: note }, p.expectedVersion, 'LEAVE_' + p.decision.toUpperCase());
     var ds = leaveDates(cur.Dates), when = ds.length > 1 ? dayLabel(ds[0]) + ' – ' + dayLabel(ds[ds.length - 1]) : dayLabel(ds[0]);
-    notify(ctx, cur.AgentID, p.decision === 'Approved' ? 'leave-approved' : 'leave-declined', 'Leave ' + p.decision.toLowerCase(), 'Your ' + cur.LeaveType + ' on ' + when + ' was ' + p.decision.toLowerCase() + ' by ' + ctx.user.displayName + (note ? ': ' + note : '.') + (p.decision === 'Approved' ? ' The form is ready to download.' : ''), ds[0]);
+    notify(ctx, isStaffLeave(cur) ? staffKey(cur.StaffEmail) : cur.AgentID, p.decision === 'Approved' ? 'leave-approved' : 'leave-declined', 'Leave ' + p.decision.toLowerCase(), 'Your ' + cur.LeaveType + ' on ' + when + ' was ' + p.decision.toLowerCase() + ' by ' + ctx.user.displayName + (note ? ': ' + note : '.') + (p.decision === 'Approved' ? ' The form is ready to download.' : ''), ds[0]);
     ctx.primary = { entity: 'leaves', id: cur.LeaveID };
   } };
   H.cancelLeave = { write: true, fn: function (ctx, p) {
     var cur = ctx.get('leaves', p.id); checkVersion('leaves', cur, p.expectedVersion);
     if (isAgentRole(ctx.user) && cur.AgentID !== ctx.user.agentId) forbid('Not your request.');
+    var own = isStaffLeave(cur) && s(cur.StaffEmail).toLowerCase() === ctx.user.email;
+    if (isStaffLeave(cur) && !isAdmin(ctx.user) && !own) forbid('Not your request.');
+    if (own && !isAdmin(ctx.user) && leaveDates(cur.Dates)[0] < ctx.today) throw AgsError('VALIDATION', 'Leave that has started cannot be cancelled here. Ask an Admin.');
+    if (isQA(ctx.user) && !own) forbid('Not your request.');
     if (!activeLeave(cur)) throw AgsError('VALIDATION', 'Only pending or approved requests can be cancelled.');
     if (isAgentRole(ctx.user) && leaveDates(cur.Dates)[0] < ctx.today) throw AgsError('VALIDATION', 'Leave that has started cannot be cancelled here. Ask your team lead.');
     ctx.update('leaves', cur.LeaveID, { Status: 'Cancelled', DecisionNote: s(p.note).slice(0, 500) }, p.expectedVersion, 'LEAVE_CANCELLED');
@@ -1665,6 +1700,7 @@ var AGSCore = (function () {
     });
     var U = function (email, name, role, extra) { var r = rec('users', Object.assign({ Email: email, DisplayName: name, Role: role, TeamLeadID: '', AgentID: '', Active: 'TRUE' }, extra || {})); D.users.push(r); return r; };
     U('celeste.navarro@example.com', 'Celeste Navarro', 'ADMIN');
+    U('paolo.santos@example.com', 'Paolo Santos', 'QA');   // QA: files their own leave only
     U(tls[0].Email, 'Ben Ortega', 'TEAM_LEAD', { TeamLeadID: tls[0].TeamLeadID }); U(tls[2].Email, 'Rina Santos', 'TEAM_LEAD', { TeamLeadID: tls[2].TeamLeadID });
     U(D.agents[0].Email, D.agents[0].FullName.split(', ').reverse().join(' '), 'AGENT', { AgentID: D.agents[0].AgentID }); U(D.agents[8].Email, D.agents[8].FullName.split(', ').reverse().join(' '), 'AGENT', { AgentID: D.agents[8].AgentID });
     D.campaigns.forEach(function (c) { delete c._shifts; c.MinOnShift = { Legacy: '6', Banyan: '4', Takahami: '4' }[c.Name] || ''; }); D.teamLeads.forEach(function (t) { delete t._camp; }); D.agents.forEach(function (a) { delete a._shift; delete a._rest; });
@@ -1692,8 +1728,8 @@ var AGSCore = (function () {
     AgsError: AgsError, s: s, n: n, b: b, isIsoDate: isIsoDate, addDays: addDays, diffDays: diffDays, json: json, arr: arr, round: round, clone: clone, isEmail: isEmail, live: live, byKey: byKey, blank: blank, splitIds: splitIds,
     settingsWithDefaults: settingsWithDefaults, normRole: normRole, daysInMonth: daysInMonth, weekdayOf: weekdayOf,
     parseTime: parseTime, hm24: hm24, clock: clock, shiftInfo: shiftInfo, PHT_AHEAD: PHT_AHEAD, estMin: estMin, phtFromEst: phtFromEst, minutesIntoShift: minutesIntoShift, statusAt: statusAt, suggestBreaks: suggestBreaks, checkBreaks: checkBreaks, BREAK_RULES: BREAK_RULES,
-    leaveTypeNow: leaveTypeNow, leaveCode: leaveCode, isLeaveCode: isLeaveCode, colLetter: colLetter, LEAVE_CODE_LIST: LEAVE_CODE_LIST, patternShifts: patternShifts, gridIsDraft: gridIsDraft, prevMonthOf: prevMonthOf, placeBreaks: placeBreaks, findOverlaps: findOverlaps, awayIntervals: awayIntervals, leaveDates: leaveDates, activeLeave: activeLeave, leaveCounts: leaveCounts, gridPlan: gridPlan, gridTabName: gridTabName, gridTabMonth: gridTabMonth, colLetter: colLetter, dayLabel: dayLabel, shiftWords: shiftWords,
-    isAdmin: isAdmin, isTL: isTL, isAgentRole: isAgentRole, capabilities: capabilities, buildScope: buildScope, inScope: inScope,
+    leaveTypeNow: leaveTypeNow, leaveCode: leaveCode, isLeaveCode: isLeaveCode, LEAVE_NOTE: LEAVE_NOTE, colLetter: colLetter, LEAVE_CODE_LIST: LEAVE_CODE_LIST, patternShifts: patternShifts, gridIsDraft: gridIsDraft, prevMonthOf: prevMonthOf, placeBreaks: placeBreaks, findOverlaps: findOverlaps, awayIntervals: awayIntervals, leaveDates: leaveDates, activeLeave: activeLeave, leaveCounts: leaveCounts, gridPlan: gridPlan, gridTabName: gridTabName, gridTabMonth: gridTabMonth, colLetter: colLetter, dayLabel: dayLabel, shiftWords: shiftWords,
+    isAdmin: isAdmin, isTL: isTL, isAgentRole: isAgentRole, isQA: isQA, isStaffLeave: isStaffLeave, staffKey: staffKey, capabilities: capabilities, buildScope: buildScope, inScope: inScope,
     buildIndex: buildIndex, toCsv: toCsv, fmtRate: fmtRate, rate: rate,
     resolveUser: resolveUser, publicUser: publicUser, handle: handle, WRITE_ACTIONS: WRITE_ACTIONS, generateSynthetic: generateSynthetic,
     _systemContext: function (repo, user) { return makeCtx(repo, user, 'system'); }
@@ -2326,11 +2362,11 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
   // ================= shell =================
   // nav: [page, label, icon, who]: 'agent' = agents only, 'any' = everyone, else a capability
   var NAV = [['today', 'Today', 'dashboard', 'agent'], ['week', 'This week', 'reports', 'agent'], ['month', 'Month', 'sessions', 'agent'], ['team', 'Team schedule', 'agents', 'agent'],
-    ['schedule', 'Schedules', 'dashboard', 'editSchedule'], ['breaks', 'Breaks and lunch', 'followups', 'any'], ['leave', 'Leave', 'templates', 'any'], ['notifs', 'Notifications', 'bell', 'agent'], ['settings', 'Settings', 'settings', 'viewSettings']];
+    ['schedule', 'Schedules', 'dashboard', 'editSchedule'], ['breaks', 'Breaks and lunch', 'followups', 'viewBreaks'], ['leave', 'Leave', 'templates', 'any'], ['notifs', 'Notifications', 'bell', 'notifications'], ['settings', 'Settings', 'settings', 'viewSettings']];
   var TITLES = { today: 'Today', week: 'This week', month: 'Month', schedule: 'Schedules', breaks: 'Breaks and lunch', leave: 'Leave', notifs: 'Notifications', team: 'Team schedule', settings: 'Settings' };
   var MONTH_PAGES = { schedule: 1, leave: 1 };
   function navList() { return NAV.filter(function (n) { return n[3] === 'any' || (n[3] === 'agent' ? isAgentRole() : cap(n[3])); }); }
-  function homePage() { return isAgentRole() ? 'today' : 'schedule'; }
+  function homePage() { return isAgentRole() ? 'today' : cap('editSchedule') ? 'schedule' : 'leave'; }   // QA: their leave
   function monthAdd(m, k) { var y = +m.slice(0, 4), mo = +m.slice(5, 7) - 1 + k; y += Math.floor(mo / 12); mo = ((mo % 12) + 12) % 12; return y + '-' + ('0' + (mo + 1)).slice(-2); }
   function monthEnd(m) { return m + '-' + ('0' + C.daysInMonth(+m.slice(0, 4), +m.slice(5, 7))).slice(-2); }
   function monthOptions() { var cur = S.today.slice(0, 7), list = []; for (var k = -3; k <= 3; k++) list.push([monthAdd(cur, k), monthLabel(monthAdd(cur, k))]); return opts(list, S.g.month); }
@@ -2415,7 +2451,7 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
     S.today = todayTz();
     var allowed = navList().map(function (x) { return x[0]; }), page = PAGES[S.page] && allowed.indexOf(S.page) >= 0 ? S.page : homePage();
     var act = document.activeElement, keepId = act && act.id && $('#page').contains(act) ? act.id : null;
-    var pend = isAgentRole() ? 0 : S.data.leaves.filter(function (l) { return C.live(l) && l.Status === 'Pending'; }).length, un = unread();
+    var pend = isAgentRole() ? 0 : S.data.leaves.filter(function (l) { return C.live(l) && l.Status === 'Pending' && canDecide(l); }).length, un = unread();
     $('#nav').innerHTML = navList().map(function (n) { var badge = n[0] === 'leave' && pend ? pend : n[0] === 'notifs' && un ? un : 0; return '<li><button data-act="nav" data-page="' + n[0] + '"' + (n[0] === page ? ' aria-current="page"' : '') + ' title="' + n[1] + '">' + icon(n[2]) + '<span class="nav-label">' + n[1] + '</span>' + (badge ? '<span class="nav-count">' + badge + '</span>' : '') + '</button></li>'; }).join('');
     if ($('#tabbar')) $('#tabbar').innerHTML = [['today', 'Today', 'dashboard'], ['week', 'Week', 'reports'], ['month', 'Month', 'sessions'], ['team', 'Team', 'agents'], ['leave', 'Leave', 'templates']].map(function (t) { return '<button data-act="nav" data-page="' + t[0] + '"' + (t[0] === page ? ' aria-current="page"' : '') + '>' + icon(t[2]) + '<span>' + t[1] + '</span></button>'; }).join('');
     var bn = $('#bell-n'); if (bn) { bn.hidden = !un; bn.textContent = un; $('#bell').setAttribute('aria-label', 'Notifications' + (un ? ', ' + un + ' new' : '')); }
@@ -2636,37 +2672,46 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
   };
 
   // ================= Leave =================
+  // Staff leave (a team lead's or QA's own): shown with their name and role; only Admins decide it.
+  function isMineStaff(l) { return C.isStaffLeave(l) && String(l.StaffEmail).toLowerCase() === String(S.user.email).toLowerCase(); }
+  function canDecide(l) { return cap('approveLeave') && (!C.isStaffLeave(l) || S.user.role === 'ADMIN'); }
+  function whoName(l) { return C.isStaffLeave(l) ? l.StaffName || l.StaffEmail : agName(l.AgentID); }
+  function whoSub(l) { return C.isStaffLeave(l) ? (l.StaffRole || 'Staff') + ' · own leave' : campName(l.CampaignID); }
   PAGES.leave = function () {
-    var staff = !isAgentRole(), f = pf('leave', { tab: staff ? 'pending' : 'mine' }), m = S.g.month;
-    var list = S.data.leaves.filter(function (l) { return C.live(l) && (!S.g.campaignId || l.CampaignID === S.g.campaignId); });
-    if (!staff) {
+    var own = cap('ownLeave'), qa = own && !cap('approveLeave'), staff = !isAgentRole() && !qa, f = pf('leave', { tab: staff ? 'pending' : 'mine' }), m = S.g.month;
+    var list = S.data.leaves.filter(function (l) { return C.live(l) && (C.isStaffLeave(l) || !S.g.campaignId || l.CampaignID === S.g.campaignId); });
+    if (own && f.tab === 'mine') list = list.filter(isMineStaff);   // a team lead's or QA's own leave
+    else if (staff) list = list.filter(function (l) { return !isMineStaff(l) || S.user.role === 'ADMIN'; });
+    if (!staff || f.tab === 'mine') {
       var mine = list.slice().sort(function (a, b) { return a.Dates < b.Dates ? 1 : -1; });
-      return '<div class="agent-page"><div class="sprout-note" role="note"><b>Remember to file in Sprout</b><span>Every leave requested here must also be filed in Sprout. Download the Time Off Request PDF and attach it to your Sprout leave application.</span></div><button class="btn btn-primary btn-big" data-act="requestVl">Request leave</button><span class="eyebrow">My requests</span>' + (mine.length ? mine.map(function (l) { var ds = C.leaveDates(l.Dates);
+      var tabsMine = staff ? '<div class="seg" role="group" aria-label="View">' + [['pending', 'To approve'], ['all', 'All requests'], ['cal', 'Calendar'], ['mine', 'My leave']].map(function (t) { return '<button data-act="leaveTab" data-v="' + t[0] + '" aria-pressed="' + (f.tab === t[0]) + '">' + esc(t[1]) + '</button>'; }).join('') + '</div>' : '';
+      return tabsMine + '<div class="agent-page"><div class="sprout-note" role="note"><b>Remember to file in Sprout</b><span>Every leave requested here must also be filed in Sprout. Download the Time Off Request PDF and attach it to your Sprout leave application.</span></div><button class="btn btn-primary btn-big" data-act="requestVl"' + (own ? ' data-self="1"' : '') + '>Request leave</button><span class="eyebrow">My requests</span>' + (mine.length ? mine.map(function (l) { var ds = C.leaveDates(l.Dates);
         return '<div class="req-card"><div class="rq-top"><b>' + esc(rangeText(ds)) + '</b>' + statusPill(l.Status) + '</div><small class="muted">' + esc((l.LeaveType === 'Other' ? 'Other: ' + l.OtherType : l.LeaveType) + ' · ' + l.Portion + (l.Reason ? ' · ' + l.Reason : '') + (l.DecidedBy ? ' · ' + l.Status.toLowerCase() + ' by ' + l.DecidedBy : '')) + '</small>' + (l.DecisionNote ? '<small class="muted">“' + esc(l.DecisionNote) + '”</small>' : '') +
           '<div class="rq-act"><button class="btn btn-soft" data-act="vlPdf" data-id="' + esc(l.LeaveID) + '">' + icon('download') + 'Download form</button>' + (l.Status === 'Pending' ? '<small class="sprout-hint">File in Sprout with this PDF</small>' : '') + (C.activeLeave(l) && ds[0] >= S.today ? '<button class="btn btn-ghost" data-act="vlCancel" data-id="' + esc(l.LeaveID) + '">Cancel</button>' : '') + '</div></div>'; }).join('') : '<section class="card">' + emptyState('No requests yet', 'Your leave requests will show here.') + '</section>') + '</div>';
     }
     var pend = list.filter(function (l) { return l.Status === 'Pending'; });
-    var tabs = [['pending', 'To approve · ' + pend.length], ['all', 'All requests'], ['cal', 'Calendar']];
-    var head = '<div class="page-head"><div class="ph-tip">' + infoTip('Approve or decline your team\'s leave. Agents are told in the app, and file the leave in Sprout with the Time Off Request PDF.') + '</div><div class="actions"><button class="btn btn-primary" data-act="requestVl">Request for an agent</button></div></div>' +
+    pend = pend.filter(canDecide);
+    var tabs = [['pending', 'To approve · ' + pend.length], ['all', 'All requests'], ['cal', 'Calendar']].concat(own ? [['mine', 'My leave']] : []);
+    var head = '<div class="page-head"><div class="ph-tip">' + infoTip('Approve or decline your team\'s leave. Agents are told in the app, and file the leave in Sprout with the Time Off Request PDF.') + '</div><div class="actions">' + (own ? '<button class="btn" data-act="requestVl" data-self="1">Request my leave</button>' : '') + '<button class="btn btn-primary" data-act="requestVl">Request for an agent</button></div></div>' +
       '<div class="seg" role="group" aria-label="View">' + tabs.map(function (t) { return '<button data-act="leaveTab" data-v="' + t[0] + '" aria-pressed="' + (f.tab === t[0]) + '">' + esc(t[1]) + '</button>'; }).join('') + '</div>';
     if (f.tab === 'cal') return head + staffCalendar(m, list);
     var rows = (f.tab === 'pending' ? pend : list).slice().sort(function (a, b) { return a.Dates < b.Dates ? (f.tab === 'pending' ? -1 : 1) : (f.tab === 'pending' ? 1 : -1); });
     if (!rows.length) return head + '<section class="card">' + emptyState(f.tab === 'pending' ? 'Nothing to approve' : 'No requests yet', '') + '</section>';
     return head + '<section class="card card-flush"><div class="table-wrap"><table class="t t2"><thead><tr><th>Dates</th><th>Agent</th><th>Type</th><th>Status</th><th></th></tr></thead><tbody>' + rows.map(function (l) {
-      var ds = C.leaveDates(l.Dates), full = LOAD_LIMIT() && ds.some(function (d) { return loadOn(l.CampaignID, d) > LOAD_LIMIT(); });
-      return '<tr><td><b>' + esc(rangeText(ds)) + '</b><div class="t-sub">' + plural(ds.length, 'day') + ' · ' + esc(l.Portion) + (full ? ' · <span class="g-warn">over the daily limit</span>' : '') + '</div></td><td><b>' + esc(agName(l.AgentID)) + '</b><div class="t-sub">' + esc(campName(l.CampaignID)) + '</div></td>' +
+      var ds = C.leaveDates(l.Dates), full = !C.isStaffLeave(l) && LOAD_LIMIT() && ds.some(function (d) { return loadOn(l.CampaignID, d) > LOAD_LIMIT(); });
+      return '<tr><td><b>' + esc(rangeText(ds)) + '</b><div class="t-sub">' + plural(ds.length, 'day') + ' · ' + esc(l.Portion) + (full ? ' · <span class="g-warn">over the daily limit</span>' : '') + '</div></td><td><b>' + esc(whoName(l)) + '</b>' + (C.isStaffLeave(l) ? ' <span class="staff-pill">' + esc(l.StaffRole || 'Staff') + '</span>' : '') + '<div class="t-sub">' + esc(whoSub(l)) + '</div></td>' +
         '<td>' + esc(l.LeaveType === 'Other' ? 'Other: ' + l.OtherType : l.LeaveType) + (l.Reason ? '<div class="t-sub">' + esc(l.Reason) + '</div>' : '') + '</td><td>' + statusPill(l.Status) + (l.DecidedBy ? '<div class="t-sub">' + esc(l.DecidedBy) + '</div>' : '') + '</td>' +
         '<td class="t-act"><button class="btn btn-sm btn-soft" data-act="vlPdf" data-id="' + esc(l.LeaveID) + '">Form</button>' +
-        (l.Status === 'Pending' && cap('approveLeave') ? '<button class="btn btn-sm btn-primary" data-act="vlDecide" data-v="Approved" data-id="' + esc(l.LeaveID) + '">Approve</button><button class="btn btn-sm" data-act="vlDecide" data-v="Declined" data-id="' + esc(l.LeaveID) + '">Decline</button>' : '') +
+        (l.Status === 'Pending' && canDecide(l) ? '<button class="btn btn-sm btn-primary" data-act="vlDecide" data-v="Approved" data-id="' + esc(l.LeaveID) + '">Approve</button><button class="btn btn-sm" data-act="vlDecide" data-v="Declined" data-id="' + esc(l.LeaveID) + '">Decline</button>' : '') +
         (C.activeLeave(l) ? '<button class="btn btn-sm btn-ghost" data-act="vlCancel" data-id="' + esc(l.LeaveID) + '">Cancel</button>' : '') + '</td></tr>';
     }).join('') + '</tbody></table></div></section>';
   };
   function staffCalendar(m, list) {
     var lim = LOAD_LIMIT();
     return '<section class="card cal-ruled"><div class="card-h"><b>' + esc(monthLabel(m)) + '</b><small class="muted">' + (lim ? 'Limit ' + lim + ' per campaign per day' : 'No daily limit') + ' · solid = approved, outlined = requested</small></div>' + monthGrid(m, function (d) {
-      var on = list.filter(function (l) { return C.activeLeave(l) && C.leaveDates(l.Dates).indexOf(d) >= 0; }), byC = {}; on.forEach(function (l) { byC[l.CampaignID] = (byC[l.CampaignID] || 0) + 1; });
+      var on = list.filter(function (l) { return C.activeLeave(l) && C.leaveDates(l.Dates).indexOf(d) >= 0; }), byC = {}; on.forEach(function (l) { if (!C.isStaffLeave(l)) byC[l.CampaignID] = (byC[l.CampaignID] || 0) + 1; });
       var over = lim && Object.keys(byC).some(function (c) { return byC[c] > lim; });
-      return '<div class="mc mc-staff' + (d === S.today ? ' mc-today' : '') + (over ? ' mc-over' : '') + '"><b>' + (+d.slice(8, 10)) + '</b>' + on.slice(0, 3).map(function (l) { return '<span class="lvn ' + (l.Status === 'Approved' ? 'lvn-ok' : 'lvn-req') + '" title="' + esc(agName(l.AgentID) + ' · ' + l.LeaveType + ' · ' + l.Status) + '">' + esc(agName(l.AgentID).split(',')[0]) + '</span>'; }).join('') + (on.length > 3 ? '<small>+' + (on.length - 3) + '</small>' : '') + '</div>';
+      return '<div class="mc mc-staff' + (d === S.today ? ' mc-today' : '') + (over ? ' mc-over' : '') + '"><b>' + (+d.slice(8, 10)) + '</b>' + on.slice(0, 3).map(function (l) { return '<span class="lvn ' + (l.Status === 'Approved' ? 'lvn-ok' : 'lvn-req') + (C.isStaffLeave(l) ? ' lvn-staff' : '') + '" title="' + esc(whoName(l) + ' · ' + l.LeaveType + ' · ' + l.Status) + '">' + esc(agName(l.AgentID).split(',')[0]) + '</span>'; }).join('') + (on.length > 3 ? '<small>+' + (on.length - 3) + '</small>' : '') + '</div>';
     }) + '</section>';
   }
   // ================= Leave (VL) =================
@@ -2674,17 +2719,17 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
   function loadOn(cid, d) { return ((S.data.leaveLoad || {})[cid + '|' + d]) || 0; }
   function rangeText(ds) { if (!ds.length) return ''; if (ds.length === 1) return fmtDate(ds[0]); var consecutive = ds.every(function (d, i) { return !i || C.diffDays(d, ds[i - 1]) === 1; }); return consecutive ? fmtDate(ds[0]) + ' – ' + fmtDate(ds[ds.length - 1]) : ds.map(function (d) { return +d.slice(8, 10) + ' ' + MONTHS[+d.slice(5, 7) - 1]; }).join(', '); }
   ACT.leaveTab = function (el) { S.f.leave.tab = el.dataset.v; render(); };
-  ACT.requestVl = function () {
-    var staff = !isAgentRole(), a = myAgent();
+  ACT.requestVl = function (el) {
+    var self = !!(el && el.dataset && el.dataset.self) || (cap('ownLeave') && !cap('approveLeave')), staff = !isAgentRole() && !self, a = self ? {} : myAgent();
     var m = openModal({ title: 'Time Off Request', sub: 'Please submit the dates you need off and the type of leave.', size: 'lg',
       body: '<div class="fgrid">' + (staff ? '<div class="span2"><label class="lbl req" for="vl-a">Agent</label><select id="vl-a" class="input">' + opts(scopedAgents().map(function (x) { return [x.AgentID, x.FullName + ' · ' + campName(x.CampaignID)]; }), '', 'Select the agent') + '</select><div class="err" id="vl-e-AgentID" hidden></div></div>' : '') +
         '<div><label class="lbl req" for="vl-from">First day</label><input id="vl-from" class="input" type="date" value="' + esc(C.addDays(S.today, 7)) + '"></div><div><label class="lbl req" for="vl-to">Last day</label><input id="vl-to" class="input" type="date" value="' + esc(C.addDays(S.today, 7)) + '"><div class="err" id="vl-e-Dates" hidden></div></div>' +
-        '<div class="span2"><label class="check"><input type="checkbox" id="vl-skip" checked> Skip my rest days</label><div class="small" id="vl-info"></div></div>' +
+        '<div class="span2"' + (self ? ' hidden' : '') + '><label class="check"><input type="checkbox" id="vl-skip"' + (self ? '' : ' checked') + '> Skip my rest days</label></div><div class="span2"><div class="small" id="vl-info"></div></div>' +
         '<div><label class="lbl req" for="vl-p">AM / PM / Full day</label><select id="vl-p" class="input">' + opts(C.LISTS.Portion, 'Full day') + '</select></div>' +
         '<div><label class="lbl req" for="vl-t">Type of leave</label><select id="vl-t" class="input">' + opts(C.LISTS.LeaveType, 'VL') + '</select><div class="err" id="vl-e-LeaveType" hidden></div></div>' +
         '<div class="span2" id="vl-o-wrap" hidden><label class="lbl req" for="vl-o">Other type</label><input id="vl-o" class="input" maxlength="80"><div class="err" id="vl-e-OtherType" hidden></div></div>' +
         '<div class="span2"><label class="lbl" for="vl-r">Reason for leave</label><textarea id="vl-r" class="input" rows="2" maxlength="1000"></textarea></div></div>' +
-        '<p class="small muted" style="margin-top:8px">First level approver: the agent\'s team lead · Second level approver: ' + esc(S.settings.SecondApprover || 'set in Settings') + '</p>',
+        '<p class="small muted" style="margin-top:8px">' + (self ? 'Your own leave as ' + esc(S.user.roleLabel || 'staff') + ' · approved by an Admin.' : 'First level approver: the agent\'s team lead · Second level approver: ' + esc(S.settings.SecondApprover || 'set in Settings')) + '</p>',
       foot: '<button class="btn" data-act="closeModal">Cancel</button><button class="btn btn-primary" id="vl-ok">Submit request</button>' });
     function dates() {
       var aid = staff ? $('#vl-a', m).value : a.AgentID, from = $('#vl-from', m).value, to = $('#vl-to', m).value, out = [];
@@ -2701,17 +2746,18 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
     m.addEventListener('change', info); m.addEventListener('input', info); info();
     $('#vl-ok', m).onclick = function () {
       var btn = this; busy(btn, true);
-      Api.write('requestLeave', { record: { AgentID: staff ? $('#vl-a', m).value : a.AgentID, Dates: dates(), Portion: $('#vl-p', m).value, LeaveType: $('#vl-t', m).value, OtherType: $('#vl-o', m).value, Reason: $('#vl-r', m).value } }, 'Leave request').then(function (res) {
+      Api.write('requestLeave', { self: self, record: { AgentID: self ? '' : staff ? $('#vl-a', m).value : a.AgentID, Dates: dates(), Portion: $('#vl-p', m).value, LeaveType: $('#vl-t', m).value, OtherType: $('#vl-o', m).value, Reason: $('#vl-r', m).value } }, 'Leave request').then(function (res) {
         closeModal(true); var l = (res.changed && res.changed.leaves || [])[0];
         S.data.leaveLoad = S.data.leaveLoad || {}; if (l) C.leaveDates(l.Dates).forEach(function (d) { var k = l.CampaignID + '|' + d; S.data.leaveLoad[k] = (S.data.leaveLoad[k] || 0) + 1; });
         S.f.leave = S.f.leave || {}; S.f.leave.tab = staff ? 'all' : 'mine'; go('leave'); render();
+        if (l && self) { toast('Leave requested. An Admin will approve it. Remember to file it in Sprout too.', 'ok'); return; }
         if (l) confirmDialog({ title: 'Request saved: now file it in Sprout', message: 'Your team lead will see this request here. You also need to file the same leave in Sprout and attach the Time Off Request PDF. Download it now, then attach it to your leave application in Sprout. (You can download it again any time from Leave.)', ok: 'Download the form' }).then(function (r) { if (r) vlPdf(l); });
       }, function (e) { busy(btn, false); if (!showFieldErrors(m, e, 'vl-e-')) writeError(e); });
     };
   };
   ACT.vlDecide = function (el) {
     var l = S.data.leaves.filter(function (x) { return x.LeaveID === el.dataset.id; })[0], approve = el.dataset.v === 'Approved';
-    var m = openModal({ title: (approve ? 'Approve' : 'Decline') + ' leave', sub: esc(agName(l.AgentID) + ' · ' + rangeText(C.leaveDates(l.Dates)) + ' · ' + l.LeaveType),
+    var m = openModal({ title: (approve ? 'Approve' : 'Decline') + ' leave', sub: esc(whoName(l) + ' · ' + rangeText(C.leaveDates(l.Dates)) + ' · ' + l.LeaveType),
       body: '<label class="lbl' + (approve ? '' : ' req') + '" for="vd-n">' + (approve ? 'Note (optional)' : 'Reason') + '</label><textarea id="vd-n" class="input" rows="2"></textarea><div class="err" id="vd-e-note" hidden></div>',
       foot: '<button class="btn" data-act="closeModal">Cancel</button><button class="btn ' + (approve ? 'btn-primary' : 'btn-danger') + '" id="vd-ok">' + (approve ? 'Approve' : 'Decline') + '</button>' });
     $('#vd-ok', m).onclick = function () { var btn = this; busy(btn, true); Api.write('decideLeave', { id: l.LeaveID, expectedVersion: l.RecordVersion, decision: el.dataset.v, note: $('#vd-n', m).value }, 'Leave decision').then(function () { closeModal(true); render(); toast('Leave ' + el.dataset.v.toLowerCase() + '.', 'ok'); }, function (e) { busy(btn, false); if (!showFieldErrors(m, e, 'vd-e-')) writeError(e); }); };
@@ -2726,7 +2772,7 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
   var JSPDF_URL = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
   function loadJsPdf() { return new Promise(function (res, rej) { if (window.jspdf) return res(window.jspdf); var s2 = document.createElement('script'); s2.src = JSPDF_URL; s2.onload = function () { res(window.jspdf); }; s2.onerror = function () { rej(new Error('The PDF maker could not be loaded. Check your internet connection.')); }; document.head.appendChild(s2); }); }
   function vlPdf(l) {
-    var a = ag(l.AgentID), name = a.FullName ? a.FullName.split(', ').reverse().join(' ') : l.AgentID, ds = C.leaveDates(l.Dates), chosen = C.leaveTypeNow(l.LeaveType);
+    var a = C.isStaffLeave(l) ? { FullName: '', Email: l.StaffEmail } : ag(l.AgentID), name = C.isStaffLeave(l) ? (l.StaffName || l.StaffEmail) : a.FullName ? a.FullName.split(', ').reverse().join(' ') : l.AgentID, ds = C.leaveDates(l.Dates), chosen = C.leaveTypeNow(l.LeaveType);
     loadJsPdf().then(function (lib) {
       var doc = new lib.jsPDF({ unit: 'pt', format: 'letter' }), W = 612, x = 64, y = 60, w = W - 2 * x;
       var box = function (h) { doc.setDrawColor(218, 220, 224); doc.setLineWidth(0.8); doc.roundedRect(x, y, w, h, 6, 6); };
