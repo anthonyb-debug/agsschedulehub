@@ -779,6 +779,20 @@ body{font-family:var(--font)} .topbar h1{font-weight:800;letter-spacing:-.02em}
 .pf-more{font-size:8pt;color:#555;font-style:italic}
 .staff-pill{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700;background:#EEE8FE;color:#5B3FB8;vertical-align:1px}.lvn.lvn-staff{border-style:dashed}
 .lv-sec{font-size:14px;font-weight:700;margin:16px 0 8px}
+
+/* holidays */
+:root{--hol-ph:#1D4ED8;--hol-ph-soft:#DBEAFE;--hol-us:#B91C1C;--hol-us-soft:#FEE2E2;--hol-col:rgba(217,119,6,.07)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--hol-ph:#93C5FD;--hol-ph-soft:rgba(59,130,246,.22);--hol-us:#FCA5A5;--hol-us-soft:rgba(239,68,68,.22);--hol-col:rgba(245,158,11,.10)}}
+:root[data-theme="dark"]{--hol-ph:#93C5FD;--hol-ph-soft:rgba(59,130,246,.22);--hol-us:#FCA5A5;--hol-us-soft:rgba(239,68,68,.22);--hol-col:rgba(245,158,11,.10)}
+.hol{display:inline-block;font-style:normal;font-size:9.5px;font-weight:800;letter-spacing:.02em;line-height:1;padding:2px 4px;border-radius:4px;margin-right:4px;vertical-align:middle}
+.hol-ph{background:var(--hol-ph-soft);color:var(--hol-ph)} .hol-us{background:var(--hol-us-soft);color:var(--hol-us)}
+.hol-row{display:flex;gap:2px;justify-content:center;margin-top:2px} .hol-row .hol{margin-right:0}
+.sg2-d.is-hol{background:var(--hol-col)} .sg2-d.is-hol.is-today{background:var(--today)}
+.sg2-c.is-hol.tile-none,.sg2-row.alt .sg2-c.is-hol.tile-none{background:var(--hol-col)}
+.hol-line{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12.5px;font-weight:600;margin:4px 0 2px;color:var(--ink-2)} .hol-line small{color:var(--muted);font-weight:600}
+.mc-hol{display:flex;gap:2px;justify-content:center} .mc-hol .hol{margin-right:0;font-size:8.5px;padding:1px 3px}
+.cal-ruled .mc-staff b{display:flex;align-items:center;gap:4px} .hol-nm{display:block;font-size:10px;font-weight:600;color:var(--muted);line-height:1.2;margin:1px 0 2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.hol-today{padding:12px 16px}
 </style>
 </head>
 <body>
@@ -851,6 +865,8 @@ var AGSCore = (function () {
     SessionHours: ['12', 'How long people stay signed in after signing in with Google (hours, 1–168). Removing someone\'s access still takes effect immediately.'],
     GridUrl: ['', 'Link to the schedule Google Sheet (opened by team leads and WFM only).'],
     GridSync: ['', 'Result of the last sync from the Google Sheet (written by the app).'],
+    HolidayCountries: ['PH,US', 'Which holidays are marked on the schedule and calendars: PH, US, PH,US, or empty for none.'],
+    HolidayList: ['', 'Extra holidays, one per line: "2027-03-20 PH Eid\'l Fitr" (add "| Regular" or "| Special" if needed). To hide a built-in one: "- 2026-12-24 PH". Use this for Eid\'l Fitr, Eid\'l Adha, Chinese New Year and other proclaimed days.'],
     LeaveLimitPerDay: ['2', 'How many agents of one campaign may be on leave (pending or approved) the same day before a request is flagged. 0 = no limit.']
   };
 
@@ -1186,6 +1202,89 @@ var AGSCore = (function () {
   function isStaffLeave(r) { return !!r && !!s(r.StaffEmail); }
   // Two-level approval for agents' leave: the team lead approves first (FirstDecidedBy), then an Admin gives the final
   // approval (Status Approved). Until then the status stays Pending. Staff leave, and agents without a team lead, need only an Admin.
+  // ---------- Holidays (PH and US) ----------
+  // Built-in dates follow the usual yearly proclamations (PH) and federal law (US). Dates that move by proclamation
+  // (Eid'l Fitr, Eid'l Adha, Chinese New Year, one-off special days) are added by the Admin in Settings → HolidayList.
+  function easterSunday(y) {
+    var a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3),
+      h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451),
+      mo = Math.floor((h + l - 7 * m + 114) / 31), da = ((h + l - 7 * m + 114) % 31) + 1;
+    return y + '-' + pad2(mo) + '-' + pad2(da);
+  }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function ymd(y, m, d) { return y + '-' + pad2(m) + '-' + pad2(d); }
+  function wdOf(iso) { return new Date(iso + 'T00:00:00Z').getUTCDay(); }   // 0 = Sunday
+  function nthWeekday(y, m, wd, n) { var d = ymd(y, m, 1), off = (wd - wdOf(d) + 7) % 7; return addDays(d, off + 7 * (n - 1)); }
+  function lastWeekday(y, m, wd) { var last = addDays(ymd(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1, 1), -1), off = (wdOf(last) - wd + 7) % 7; return addDays(last, -off); }
+  function builtInHolidays(y) {
+    var out = [], ea = easterSunday(y);
+    function add(date, country, name, type) { out.push({ date: date, country: country, name: name, type: type }); }
+    // Philippines
+    add(ymd(y, 1, 1), 'PH', 'New Year\'s Day', 'Regular');
+    add(addDays(ea, -3), 'PH', 'Maundy Thursday', 'Regular');
+    add(addDays(ea, -2), 'PH', 'Good Friday', 'Regular');
+    add(addDays(ea, -1), 'PH', 'Black Saturday', 'Special');
+    add(ymd(y, 4, 9), 'PH', 'Araw ng Kagitingan', 'Regular');
+    add(ymd(y, 5, 1), 'PH', 'Labor Day', 'Regular');
+    add(ymd(y, 6, 12), 'PH', 'Independence Day', 'Regular');
+    add(ymd(y, 8, 21), 'PH', 'Ninoy Aquino Day', 'Special');
+    add(lastWeekday(y, 8, 1), 'PH', 'National Heroes Day', 'Regular');
+    add(ymd(y, 11, 1), 'PH', 'All Saints\' Day', 'Special');
+    add(ymd(y, 11, 30), 'PH', 'Bonifacio Day', 'Regular');
+    add(ymd(y, 12, 8), 'PH', 'Feast of the Immaculate Conception', 'Special');
+    add(ymd(y, 12, 24), 'PH', 'Christmas Eve', 'Special');
+    add(ymd(y, 12, 25), 'PH', 'Christmas Day', 'Regular');
+    add(ymd(y, 12, 30), 'PH', 'Rizal Day', 'Regular');
+    add(ymd(y, 12, 31), 'PH', 'Last Day of the Year', 'Special');
+    // United States (federal); a fixed date on a weekend is also observed on the Friday before or the Monday after
+    function fixedUS(date, name) { add(date, 'US', name, 'Federal'); var w = wdOf(date); if (w === 6) add(addDays(date, -1), 'US', name + ' (observed)', 'Federal'); if (w === 0) add(addDays(date, 1), 'US', name + ' (observed)', 'Federal'); }
+    fixedUS(ymd(y, 1, 1), 'New Year\'s Day');
+    if (wdOf(ymd(y + 1, 1, 1)) === 6) add(ymd(y, 12, 31), 'US', 'New Year\'s Day (observed)', 'Federal');
+    out = out.filter(function (h) { return h.date.slice(0, 4) === String(y); });
+    add(nthWeekday(y, 1, 1, 3), 'US', 'Martin Luther King Jr. Day', 'Federal');
+    add(nthWeekday(y, 2, 1, 3), 'US', 'Presidents\' Day', 'Federal');
+    add(lastWeekday(y, 5, 1), 'US', 'Memorial Day', 'Federal');
+    fixedUS(ymd(y, 6, 19), 'Juneteenth');
+    fixedUS(ymd(y, 7, 4), 'Independence Day');
+    add(nthWeekday(y, 9, 1, 1), 'US', 'Labor Day', 'Federal');
+    add(nthWeekday(y, 10, 1, 2), 'US', 'Columbus Day', 'Federal');
+    fixedUS(ymd(y, 11, 11), 'Veterans Day');
+    add(nthWeekday(y, 11, 4, 4), 'US', 'Thanksgiving Day', 'Federal');
+    fixedUS(ymd(y, 12, 25), 'Christmas Day');
+    return out.filter(function (h) { return h.date.slice(0, 4) === String(y); });
+  }
+  // HolidayList lines: "2027-03-20 PH Eid'l Fitr" adds one (optionally "… | Regular"); "- 2026-12-24 PH" removes a built-in one.
+  function parseHolidayList(text) {
+    var add = [], remove = [], bad = [];
+    String(text || '').split(/\r?\n/).forEach(function (raw, i) {
+      var line = raw.trim(); if (!line || line.charAt(0) === '#') return;
+      var mRem = /^-\s*(\d{4}-\d{2}-\d{2})\s+(PH|US)\s*$/i.exec(line);
+      if (mRem) { if (isIsoDate(mRem[1])) remove.push(mRem[1] + '|' + mRem[2].toUpperCase()); else bad.push(i + 1); return; }
+      var m = /^(\d{4}-\d{2}-\d{2})\s+(PH|US)\s+([^|]{1,80}?)\s*(?:\|\s*(Regular|Special|Federal)\s*)?$/i.exec(line);
+      if (!m || !isIsoDate(m[1])) { bad.push(i + 1); return; }
+      var c = m[2].toUpperCase(), t = m[4] ? m[4].charAt(0).toUpperCase() + m[4].slice(1).toLowerCase() : (c === 'US' ? 'Federal' : 'Special');
+      add.push({ date: m[1], country: c, name: m[3].trim(), type: t, custom: true });
+    });
+    return { add: add, remove: remove, bad: bad };
+  }
+  function holidayCountries(settings) { var v = String((settings && settings.HolidayCountries) == null ? 'PH,US' : settings.HolidayCountries).toUpperCase(); return ['PH', 'US'].filter(function (c) { return v.indexOf(c) >= 0; }); }
+  var HOL_CACHE = { key: '', map: {} };
+  // date → [{country, name, type}] for the given years; the cache is reset when the settings change
+  function holidayMap(settings, years) {
+    var countries = holidayCountries(settings), list = settings ? settings.HolidayList || '' : '', key = countries.join(',') + '|' + list;
+    if (HOL_CACHE.key !== key) HOL_CACHE = { key: key, map: {}, years: {} };
+    var parsed = parseHolidayList(list);
+    (years || []).forEach(function (y) {
+      y = +y; if (!y || HOL_CACHE.years[y]) return; HOL_CACHE.years[y] = true;
+      builtInHolidays(y).concat(parsed.add.filter(function (h) { return +h.date.slice(0, 4) === y; })).forEach(function (h) {
+        if (countries.indexOf(h.country) < 0 || (!h.custom && parsed.remove.indexOf(h.date + '|' + h.country) >= 0)) return;
+        var arr = HOL_CACHE.map[h.date] || (HOL_CACHE.map[h.date] = []);
+        if (!arr.some(function (x) { return x.country === h.country && x.name === h.name; })) arr.push({ country: h.country, name: h.name, type: h.type });
+      });
+    });
+    return HOL_CACHE.map;
+  }
+  function holidaysOn(settings, date) { if (!isIsoDate(date)) return []; return (holidayMap(settings, [date.slice(0, 4)])[date] || []).slice().sort(function (a, b) { return a.country < b.country ? -1 : a.country > b.country ? 1 : 0; }); }
   function needsTeamLead(r, repo) { if (isStaffLeave(r)) return false; var tl = r && r.TeamLeadID && repo ? repo.get('teamLeads', r.TeamLeadID) : null; return !!(r && r.TeamLeadID && (!repo || tl)); }
   function tlApproved(r) { return !!s(r && r.FirstDecidedBy); }
   function staffKey(email) { return 'staff:' + s(email).toLowerCase(); }   // notifications for staff use this instead of an AgentID
@@ -1609,6 +1708,8 @@ var AGSCore = (function () {
     SecondApprover: function (v) { return v.length <= 120 ? '' : 'At most 120 characters.'; },
     SessionHours: function (v) { return /^\d{1,3}$/.test(v) && +v >= 1 && +v <= 168 ? '' : 'Enter a number of hours from 1 to 168 (7 days).'; },
     GridUrl: function (v) { return !v || /^https:\/\/[^\s"<>]+$/.test(v) ? '' : 'Enter the sheet\'s full link, starting with https://'; },
+    HolidayCountries: function (v) { return /^(|PH|US|PH\s*,\s*US|US\s*,\s*PH)$/i.test(v) ? '' : 'Use PH, US, PH,US, or leave it empty.'; },
+    HolidayList: function (v) { if (v.length > 5000) return 'At most 5000 characters.'; var bad = parseHolidayList(v).bad; return bad.length ? 'Line ' + bad.join(', ') + ' is not in the form "2027-03-20 PH Holiday name" (or "- 2026-12-24 PH" to hide one).' : ''; },
     LeaveLimitPerDay: function (v) { return /^\d{1,3}$/.test(v) ? '' : 'Enter a whole number (0 = no limit).'; }
   };
   H.saveSettings = { write: true, admin: true, fn: function (ctx, p) {
@@ -1744,7 +1845,7 @@ var AGSCore = (function () {
     settingsWithDefaults: settingsWithDefaults, normRole: normRole, daysInMonth: daysInMonth, weekdayOf: weekdayOf,
     parseTime: parseTime, hm24: hm24, clock: clock, shiftInfo: shiftInfo, PHT_AHEAD: PHT_AHEAD, estMin: estMin, phtFromEst: phtFromEst, minutesIntoShift: minutesIntoShift, statusAt: statusAt, suggestBreaks: suggestBreaks, checkBreaks: checkBreaks, BREAK_RULES: BREAK_RULES,
     leaveTypeNow: leaveTypeNow, leaveCode: leaveCode, isLeaveCode: isLeaveCode, LEAVE_NOTE: LEAVE_NOTE, colLetter: colLetter, LEAVE_CODE_LIST: LEAVE_CODE_LIST, patternShifts: patternShifts, gridIsDraft: gridIsDraft, prevMonthOf: prevMonthOf, placeBreaks: placeBreaks, findOverlaps: findOverlaps, awayIntervals: awayIntervals, leaveDates: leaveDates, activeLeave: activeLeave, leaveCounts: leaveCounts, gridPlan: gridPlan, gridTabName: gridTabName, gridTabMonth: gridTabMonth, colLetter: colLetter, dayLabel: dayLabel, shiftWords: shiftWords,
-    isAdmin: isAdmin, isTL: isTL, isAgentRole: isAgentRole, isQA: isQA, isStaffLeave: isStaffLeave, staffKey: staffKey, needsTeamLead: needsTeamLead, tlApproved: tlApproved, capabilities: capabilities, buildScope: buildScope, inScope: inScope,
+    isAdmin: isAdmin, isTL: isTL, isAgentRole: isAgentRole, isQA: isQA, isStaffLeave: isStaffLeave, staffKey: staffKey, needsTeamLead: needsTeamLead, builtInHolidays: builtInHolidays, parseHolidayList: parseHolidayList, holidayMap: holidayMap, holidaysOn: holidaysOn, holidayCountries: holidayCountries, easterSunday: easterSunday, tlApproved: tlApproved, capabilities: capabilities, buildScope: buildScope, inScope: inScope,
     buildIndex: buildIndex, toCsv: toCsv, fmtRate: fmtRate, rate: rate,
     resolveUser: resolveUser, publicUser: publicUser, handle: handle, WRITE_ACTIONS: WRITE_ACTIONS, generateSynthetic: generateSynthetic,
     _systemContext: function (repo, user) { return makeCtx(repo, user, 'system'); }
@@ -2547,6 +2648,13 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
   function myAgent() { return (S.user && S.user.agentId && S.idx.agents[S.user.agentId]) || {}; }
   function dayOf(agentId, date) { return S.idx.day[agentId + '|' + date] || null; }
   function wdShort(d) { return C.weekdayOf(d); }
+  // ---- holidays (PH and US), from the shared engine and the Settings ----
+  function hols(d) { return C.holidaysOn(S.settings || {}, d); }
+  function holName(h) { return h.country + ' · ' + h.name + (h.type === 'Federal' ? '' : ' (' + h.type + ')'); }
+  function holText(d) { return hols(d).map(holName).join('\n'); }
+  function holBadges(d) { return hols(d).filter(function (h, i, a) { return a.map(function (x) { return x.country; }).indexOf(h.country) === i; }).map(function (h) { return '<i class="hol hol-' + h.country.toLowerCase() + '">' + h.country + '</i>'; }).join(''); }
+  function holLine(d) { var hs = hols(d); return hs.length ? '<div class="hol-line">' + hs.map(function (h) { return '<span><i class="hol hol-' + h.country.toLowerCase() + '">' + h.country + '</i>' + esc(h.name) + (h.type === 'Federal' ? '' : ' <small>' + esc(h.type) + '</small>') + '</span>'; }).join('') + '</div>' : ''; }
+  function holLegend() { var cs = C.holidayCountries(S.settings || {}); return cs.map(function (c) { return '<span><i class="hol hol-' + c.toLowerCase() + '">' + c + '</i>' + (c === 'PH' ? 'Philippine holiday' : 'US holiday') + '</span>'; }).join(''); }
   function dLabel(d) { return wdShort(d) + ' ' + (+d.slice(8, 10)) + ' ' + MONTHS[+d.slice(5, 7) - 1]; }
   function mondayOf(d) { var wd = new Date(d + 'T00:00:00Z').getUTCDay(); return C.addDays(d, -((wd + 6) % 7)); }
   function shiftText(sh) { var si = C.shiftInfo(sh); if (si.off) return 'Rest day'; if (!si.valid || si.blank) return ''; return C.clock(si.start) + ' – ' + C.clock(si.end); }
@@ -2608,6 +2716,7 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
         '<div class="tl-scale">' + [0, 0.25, 0.5, 0.75, 1].map(function (f2) { return '<span>' + esc(C.clock(si.start + Math.round(si.length * f2 / 15) * 15).replace(':00', '')) + '</span>'; }).join('') + '</div>' +
         '<ul class="brk">' + rows.map(function (x) { return '<li>' + (x[3] === 60 ? iconFork() : iconCup('ic-b')) + '<span><b>' + x[1] + '</b><small>' + x[2] + '</small></span><strong>' + esc(C.clock(x[0]) + (x[3] === 60 ? ' – ' + C.clock(C.parseTime(x[0]) + 60) : '')) + '</strong></li>'; }).join('') + '</ul></section>';
     }
+    if (hols(S.today).length) html += '<section class="card hol-today"><span class="eyebrow">Holiday today</span>' + holLine(S.today) + '</section>';
     var wk = mondayOf(S.today), pills = []; ensureMonth(wk.slice(0, 7)); ensureMonth(C.addDays(wk, 6).slice(0, 7));
     for (var i = 0; i < 7; i++) { var dd = C.addDays(wk, i), x = dayOf(a.AgentID, dd), lv = leaveOn(a.AgentID, dd), tn = lv && lv.Status === 'Approved' ? 'leave' : x ? shiftTone(x.Shift) || 'none' : 'none';
       pills.push('<button class="pill-day pd-' + tn + (dd === S.today ? ' pd-today' : '') + '" data-act="nav" data-page="week"><span>' + wdShort(dd) + '</span><b>' + (+dd.slice(8, 10)) + '</b><small>' + esc(lv && lv.Status === 'Approved' ? lvCode(lv) : x ? (C.shiftInfo(x.Shift).off ? 'OFF' : shiftShort(x.Shift).split('–')[0]) : '—') + '</small></button>'); }
@@ -2621,7 +2730,7 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
     var f = pf('week', { start: mondayOf(S.today) }), a = myAgent(); ensureMonth(f.start.slice(0, 7)); ensureMonth(C.addDays(f.start, 6).slice(0, 7));
     var cards = []; for (var i = 0; i < 7; i++) { var d = C.addDays(f.start, i), x = dayOf(a.AgentID, d), lv = leaveOn(a.AgentID, d), si = x ? C.shiftInfo(x.Shift) : null, tn = lv && lv.Status === 'Approved' ? 'leave' : x ? shiftTone(x.Shift) || 'none' : 'none';
       cards.push('<div class="wk-card' + (d === S.today ? ' is-today' : '') + '"><div class="wk-tile tile-' + tn + '"><span>' + wdShort(d) + '</span><b>' + (+d.slice(8, 10)) + '</b></div><div class="wk-body"><div class="wk-top"><b>' +
-        esc(lv && lv.Status === 'Approved' ? 'On leave: ' + lvName(lv) : !x ? 'Not published yet' : si.off ? 'Rest day' : shiftText(x.Shift)) + '</b>' + (d === S.today ? '<span class="chip chip-today">Today</span>' : lv ? '<span class="chip chip-leave">' + (lv.Status === 'Approved' ? lvCode(lv) : lvCode(lv) + ' requested') + '</span>' : x && !si.off ? '<span class="chip chip-' + shiftTone(x.Shift) + '">' + TONE_NAME[shiftTone(x.Shift)] + '</span>' : '') + '</div>' +
+        esc(lv && lv.Status === 'Approved' ? 'On leave: ' + lvName(lv) : !x ? 'Not published yet' : si.off ? 'Rest day' : shiftText(x.Shift)) + '</b>' + (d === S.today ? '<span class="chip chip-today">Today</span>' : lv ? '<span class="chip chip-leave">' + (lv.Status === 'Approved' ? lvCode(lv) : lvCode(lv) + ' requested') + '</span>' : x && !si.off ? '<span class="chip chip-' + shiftTone(x.Shift) + '">' + TONE_NAME[shiftTone(x.Shift)] + '</span>' : '') + '</div>' + holLine(d) +
         (x && !si.off && !(lv && lv.Status === 'Approved') ? '<small class="est-line">' + esc(shiftEst(x.Shift)) + '</small>' + timeline(x, d === S.today ? relNow(x) : null) + '<small class="muted">' + esc(breakLine(x)) + ' (PHT)</small>' : lv ? '<small class="muted">' + esc(lv.LeaveType + (lv.Portion !== 'Full day' ? ' · ' + lv.Portion : '')) + '</small>' : '') +
         (x && x.PublishedAt && x.UpdatedAt > x.PublishedAt && x.UpdatedBy !== 'synthetic-seed' ? '<small class="g-warn">Changed ' + esc(fmtTs(x.UpdatedAt)) + '</small>' : '') + '</div></div>'); }
     return '<div class="agent-page"><div class="navrow"><button class="btn-sq" data-act="weekGo" data-d="-7" aria-label="Previous week">‹</button><b>' + esc((+f.start.slice(8, 10)) + ' ' + MONTHS[+f.start.slice(5, 7) - 1] + ' – ' + dLabel(C.addDays(f.start, 6)).slice(4)) + '</b><button class="btn-sq" data-act="weekGo" data-d="7" aria-label="Next week">›</button></div>' +
@@ -2637,12 +2746,12 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
     var f = pf('month', { m: S.today.slice(0, 7), sel: '' }), a = myAgent(); ensureMonth(f.m);
     var grid = monthGrid(f.m, function (d) {
       var x = dayOf(a.AgentID, d), lv = leaveOn(a.AgentID, d), tn = lv && lv.Status === 'Approved' ? 'leave' : x ? shiftTone(x.Shift) || 'none' : 'none';
-      return '<button class="mc tile-' + tn + (lv && lv.Status === 'Pending' ? ' mc-req' : '') + (d === S.today ? ' mc-today' : '') + (d === f.sel ? ' mc-sel' : '') + '" data-act="monthSel" data-d="' + d + '" aria-label="' + esc(dLabel(d) + ': ' + (lv ? 'leave ' + lv.Status.toLowerCase() : x ? shiftText(x.Shift) : 'not published')) + '"><b>' + (+d.slice(8, 10)) + '</b><small>' + esc(lv && lv.Status === 'Approved' ? lvCode(lv) : x ? (C.shiftInfo(x.Shift).off ? 'OFF' : shiftShort(x.Shift).split('–')[0]) : '') + '</small></button>';
+      return '<button class="mc tile-' + tn + (lv && lv.Status === 'Pending' ? ' mc-req' : '') + (d === S.today ? ' mc-today' : '') + (d === f.sel ? ' mc-sel' : '') + '" data-act="monthSel" data-d="' + d + '"' + (hols(d).length ? ' data-tip="' + esc(holText(d)) + '"' : '') + ' aria-label="' + esc(dLabel(d) + ': ' + (hols(d).length ? 'holiday, ' : '') + (lv ? 'leave ' + lv.Status.toLowerCase() : x ? shiftText(x.Shift) : 'not published')) + '"><b>' + (+d.slice(8, 10)) + '</b><small>' + esc(lv && lv.Status === 'Approved' ? lvCode(lv) : x ? (C.shiftInfo(x.Shift).off ? 'OFF' : shiftShort(x.Shift).split('–')[0]) : '') + '</small>' + (hols(d).length ? '<span class="mc-hol">' + holBadges(d) + '</span>' : '') + '</button>';
     });
     var sel = f.sel && f.sel.slice(0, 7) === f.m ? dayOf(a.AgentID, f.sel) : null;
     return '<div class="agent-page"><div class="navrow"><button class="btn-sq" data-act="monthGo" data-d="-1" aria-label="Previous month">‹</button><b>' + esc(monthLabel(f.m)) + '</b><button class="btn-sq" data-act="monthGo" data-d="1" aria-label="Next month">›</button></div>' +
-      '<section class="card">' + grid + '<div class="legend2"><span><i class="tile-night"></i>Night</span><span><i class="tile-day"></i>Day</span><span><i class="tile-mid"></i>Mid</span><span><i class="tile-off"></i>Rest day</span><span><i class="tile-leave"></i>Leave</span><span><i class="mc-req-k"></i>Requested</span></div></section>' +
-      (f.sel && f.sel.slice(0, 7) === f.m ? '<section class="card day-detail"><b>' + esc(fmtLong(f.sel)) + '</b>' + (sel ? (C.shiftInfo(sel.Shift).off ? '<div class="muted">Rest day</div>' : '<div><b>' + esc(shiftText(sel.Shift)) + ' PHT</b></div><small class="est-line">' + esc(shiftEst(sel.Shift)) + '</small>' + timeline(sel, null) + '<small class="muted">' + esc(breakLine(sel)) + '</small>') : '<div class="muted">Not published yet</div>') + '</section>' : '') +
+      '<section class="card">' + grid + '<div class="legend2"><span><i class="tile-night"></i>Night</span><span><i class="tile-day"></i>Day</span><span><i class="tile-mid"></i>Mid</span><span><i class="tile-off"></i>Rest day</span><span><i class="tile-leave"></i>Leave</span><span><i class="mc-req-k"></i>Requested</span>' + holLegend() + '</div></section>' +
+      (f.sel && f.sel.slice(0, 7) === f.m ? '<section class="card day-detail"><b>' + esc(fmtLong(f.sel)) + '</b>' + holLine(f.sel) + (sel ? (C.shiftInfo(sel.Shift).off ? '<div class="muted">Rest day</div>' : '<div><b>' + esc(shiftText(sel.Shift)) + ' PHT</b></div><small class="est-line">' + esc(shiftEst(sel.Shift)) + '</small>' + timeline(sel, null) + '<small class="muted">' + esc(breakLine(sel)) + '</small>') : '<div class="muted">Not published yet</div>') + '</section>' : '') +
       '<button class="btn btn-primary btn-big" data-act="requestVl">Request leave</button></div>';
   };
   ACT.monthGo = function (el) { var f = S.f.month, nm = monthAdd(f.m, +el.dataset.d), cur = S.today.slice(0, 7); if (nm < monthAdd(cur, -3) || nm > monthAdd(cur, 3)) return; f.m = nm; f.sel = ''; render(); };
@@ -2737,10 +2846,10 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
   };
   function staffCalendar(m, list) {
     var lim = LOAD_LIMIT();
-    return '<section class="card cal-ruled"><div class="card-h"><b>' + esc(monthLabel(m)) + '</b><small class="muted">' + (lim ? 'Limit ' + lim + ' per campaign per day' : 'No daily limit') + ' · solid = approved, outlined = requested</small></div>' + monthGrid(m, function (d) {
+    return '<section class="card cal-ruled"><div class="card-h"><b>' + esc(monthLabel(m)) + '</b><small class="muted">' + (lim ? 'Limit ' + lim + ' per campaign per day' : 'No daily limit') + ' · solid = approved, outlined = requested</small></div><div class="legend2" style="margin:0 0 8px">' + holLegend() + '</div>' + monthGrid(m, function (d) {
       var on = list.filter(function (l) { return C.activeLeave(l) && C.leaveDates(l.Dates).indexOf(d) >= 0; }), byC = {}; on.forEach(function (l) { if (!C.isStaffLeave(l)) byC[l.CampaignID] = (byC[l.CampaignID] || 0) + 1; });
       var over = lim && Object.keys(byC).some(function (c) { return byC[c] > lim; });
-      return '<div class="mc mc-staff' + (d === S.today ? ' mc-today' : '') + (over ? ' mc-over' : '') + '"><b>' + (+d.slice(8, 10)) + '</b>' + on.slice(0, 3).map(function (l) { return '<span class="lvn ' + (l.Status === 'Approved' ? 'lvn-ok' : 'lvn-req') + (C.isStaffLeave(l) ? ' lvn-staff' : '') + '" title="' + esc(whoName(l) + ' · ' + l.LeaveType + ' · ' + l.Status) + '">' + esc(agName(l.AgentID).split(',')[0]) + '</span>'; }).join('') + (on.length > 3 ? '<small>+' + (on.length - 3) + '</small>' : '') + '</div>';
+      return '<div class="mc mc-staff' + (d === S.today ? ' mc-today' : '') + (over ? ' mc-over' : '') + '"' + (hols(d).length ? ' data-tip="' + esc(holText(d)) + '"' : '') + '><b>' + (+d.slice(8, 10)) + (hols(d).length ? '<span class="mc-hol">' + holBadges(d) + '</span>' : '') + '</b>' + (hols(d).length ? '<small class="hol-nm">' + esc(hols(d).map(function (h) { return h.name; }).filter(function (n, i, a) { return a.indexOf(n) === i; }).join(' · ')) + '</small>' : '') + on.slice(0, 3).map(function (l) { return '<span class="lvn ' + (l.Status === 'Approved' ? 'lvn-ok' : 'lvn-req') + (C.isStaffLeave(l) ? ' lvn-staff' : '') + '" title="' + esc(whoName(l) + ' · ' + l.LeaveType + ' · ' + l.Status) + '">' + esc(agName(l.AgentID).split(',')[0]) + '</span>'; }).join('') + (on.length > 3 ? '<small>+' + (on.length - 3) + '</small>' : '') + '</div>';
     }) + '</section>';
   }
   // ================= Leave (VL) =================
@@ -2769,7 +2878,8 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
     function info() {
       var ds = dates(), aid = staff ? $('#vl-a', m).value : a.AgentID, cid = aid ? ag(aid).CampaignID : '', lim = LOAD_LIMIT();
       var full = lim && cid ? ds.filter(function (d) { return loadOn(cid, d) >= lim; }) : [];
-      $('#vl-info', m).innerHTML = ds.length ? plural(ds.length, 'day') + ': ' + esc(rangeText(ds)) + (full.length ? '<div class="g-warn">Already ' + lim + ' on leave from your campaign on ' + esc(full.map(function (d) { return dLabel(d); }).join(', ')) + '. You can still request; your team lead decides.</div>' : '') : '<span class="g-warn">Choose the first and last day (up to 45 days).</span>';
+      var hd = ds.filter(function (d) { return hols(d).length; });
+      $('#vl-info', m).innerHTML = ds.length ? plural(ds.length, 'day') + ': ' + esc(rangeText(ds)) + (hd.length ? '<div class="muted">Includes ' + esc(hd.map(function (d) { return dLabel(d) + ' (' + hols(d).map(function (h) { return h.country + ' ' + h.name; }).join(', ') + ')'; }).join('; ')) + '</div>' : '') + (full.length ? '<div class="g-warn">Already ' + lim + ' on leave from your campaign on ' + esc(full.map(function (d) { return dLabel(d); }).join(', ')) + '. You can still request; your team lead decides.</div>' : '') : '<span class="g-warn">Choose the first and last day (up to 45 days).</span>';
       $('#vl-o-wrap', m).hidden = $('#vl-t', m).value !== 'Other';
     }
     m.addEventListener('change', info); m.addEventListener('input', info); info();
@@ -3078,7 +3188,7 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
   CHG.gridDense = function (el) { gridState().dense = el.checked; render(); };
   INP.gridQ = function (el) { gridState().q = el.value; clearTimeout(S.gqT); S.gqT = setTimeout(function () { render(); var i = $('#g-q'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 200); };
   function cellTip(name, d, x, lv) {
-    var lines = [name + ' · ' + dLabel(d)];
+    var lines = [name + ' · ' + dLabel(d)], ht = holText(d); if (ht) lines.push('Holiday: ' + ht.replace(/\n/g, ' / '));
     if (lv) lines.push((lv.Status === 'Approved' ? 'On leave' : 'Leave requested') + (lv.LeaveType ? ': ' + lv.LeaveType : '') + (lv.Portion && lv.Portion !== 'Full day' ? ' (' + lv.Portion + ')' : ''));
     if (x && x.Shift) { var si = C.shiftInfo(x.Shift); if (si.off) lines.push('Rest day'); else { lines.push(shiftText(x.Shift) + ' PHT'); lines.push(shiftEst(x.Shift)); if (breakLine(x)) lines.push(breakLine(x)); } }
     else if (!lv) lines.push('No shift');
@@ -3089,7 +3199,7 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
     var g = gridState(), dates = opts.dates, q = g.q.trim().toLowerCase(), people = opts.people.filter(function (p) { return !q || p.FullName.toLowerCase().indexOf(q) >= 0; });
     var minW = g.range === 'month' ? 46 : 58, cols = 'grid-template-columns:' + (g.dense ? 190 : 220) + 'px repeat(' + dates.length + ',minmax(' + minW + 'px,1fr))', width = 'min-width:' + ((g.dense ? 190 : 220) + dates.length * minW + 24) + 'px';
     var match = function (tn) { return g.shift === 'all' || g.shift === tn; };
-    var head = '<div class="sg2-row sg2-head" style="' + cols + '"><span></span>' + dates.map(function (d) { return '<span class="sg2-d' + (d === S.today ? ' is-today' : '') + (/Sat|Sun/.test(wdShort(d)) ? ' is-we' : '') + '"><small>' + wdShort(d) + '</small><b>' + (+d.slice(8, 10)) + '</b></span>'; }).join('') + '</div>';
+    var head = '<div class="sg2-row sg2-head" style="' + cols + '"><span></span>' + dates.map(function (d) { var ht = holText(d); return '<span class="sg2-d' + (d === S.today ? ' is-today' : '') + (/Sat|Sun/.test(wdShort(d)) ? ' is-we' : '') + (ht ? ' is-hol' : '') + '"' + (ht ? ' data-tip="' + esc(dLabel(d) + '\n' + ht) + '"' : '') + '><small>' + wdShort(d) + '</small><b>' + (+d.slice(8, 10)) + '</b>' + (ht ? '<span class="hol-row">' + holBadges(d) + '</span>' : '') + '</span>'; }).join('') + '</div>';
     if (!people.length) return '<section class="card">' + emptyState(q ? 'Nobody matches "' + g.q + '"' : 'No agents', '') + '</section>';
     var groups = {}, order = []; people.forEach(function (p) { var k = p.CampaignID; if (!groups[k]) { groups[k] = []; order.push(k); } groups[k].push(p); });
     var body = order.map(function (cid) {
@@ -3099,7 +3209,7 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
         return '<div class="sg2-row' + (mine ? ' is-me' : '') + (ri % 2 ? ' alt' : '') + '" style="' + cols + '"><span class="sg2-a">' + avatar(p, 'av') + '<span><b>' + esc(p.FullName) + (mine ? ' (you)' : '') + '</b>' + (opts.staff && p.EmployeeID ? '<small>' + esc(p.EmployeeID) + '</small>' : '') + '</span></span>' + dates.map(function (d) {
           var x = opts.get(p.AgentID, d), lv = opts.leave(p.AgentID, d), ok = lv && lv.Status === 'Approved', tn = ok ? 'leave' : x && x.Shift ? shiftTone(x.Shift) : 'none', warn = opts.staff && x && C.checkBreaks(x).length;
           var label = ok ? lvCode(lv) : x && x.Shift ? (g.range === 'month' || g.dense ? shiftShort(x.Shift).split('–')[0] : shiftShort(x.Shift)) : '';
-          return '<button class="sg2-c tile-' + tn + (lv && !ok ? ' mc-req' : '') + (d === S.today ? ' is-today' : '') + (/Sat|Sun/.test(wdShort(d)) ? ' is-we' : '') + (match(lv && !ok ? 'leave' : tn) ? '' : ' dim') + '" data-act="' + opts.act + '" data-a="' + esc(p.AgentID) + '" data-d="' + d + '" data-tip="' + esc(cellTip(p.FullName, d, x, lv)) + '" aria-label="' + esc(cellTip(p.FullName, d, x, lv).replace(/\n/g, '. ')) + '">' + esc(label) + (warn ? '<i class="sg2-w">!</i>' : '') + '</button>';
+          return '<button class="sg2-c tile-' + tn + (lv && !ok ? ' mc-req' : '') + (d === S.today ? ' is-today' : '') + (/Sat|Sun/.test(wdShort(d)) ? ' is-we' : '') + (hols(d).length ? ' is-hol' : '') + (match(lv && !ok ? 'leave' : tn) ? '' : ' dim') + '" data-act="' + opts.act + '" data-a="' + esc(p.AgentID) + '" data-d="' + d + '" data-tip="' + esc(cellTip(p.FullName, d, x, lv)) + '" aria-label="' + esc(cellTip(p.FullName, d, x, lv).replace(/\n/g, '. ')) + '">' + esc(label) + (warn ? '<i class="sg2-w">!</i>' : '') + '</button>';
         }).join('') + '</div>';
       }).join('');
       var sums = opts.staff ? '<div class="sg2-row sg2-sum" style="' + cols + '"><span>On shift · on leave' + (target ? ' · target ' + target : '') + '</span>' + dates.map(function (d) {
@@ -3112,7 +3222,7 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
     }).join('');
     return '<section class="card card-flush"><div class="sg2-wrap"><div class="sg2' + (g.dense ? ' dense' : '') + '" style="' + width + '">' + head + body + '</div></div></section>';
   }
-  function legend() { return '<div class="legend2"><span><i class="tile-day"></i>Day</span><span><i class="tile-mid"></i>Mid</span><span><i class="tile-night"></i>Night</span><span><i class="tile-off"></i>Rest day</span><span><i class="tile-leave"></i>Leave</span><span><i class="mc-req-k"></i>Leave requested</span><span class="muted">Hover a day for the breaks and lunch.</span></div>' + leaveCodeLegend(); }
+  function legend() { return '<div class="legend2"><span><i class="tile-day"></i>Day</span><span><i class="tile-mid"></i>Mid</span><span><i class="tile-night"></i>Night</span><span><i class="tile-off"></i>Rest day</span><span><i class="tile-leave"></i>Leave</span><span><i class="mc-req-k"></i>Leave requested</span>' + holLegend() + '<span class="muted">Hover a day for the breaks and lunch.</span></div>' + leaveCodeLegend(); }
   // Leave in the grids shows its type, as in the schedule sheet: VL, SL, SPL, CH, HO, PL, ML, MCL, BL, LV.
   var LEAVE_FULL = { VL: 'Vacation Leave', SL: 'Sick Leave', SPL: 'Solo Parent Leave', CH: 'Client Holiday', HO: 'Holiday Off', PL: 'Paternity Leave', ML: 'Maternity Leave', MCL: 'Magna Carta Leave', BL: 'Bereavement Leave', LV: 'Other leave' };
   function lvCode(lv) { return lv ? C.leaveCode(lv.LeaveType) : ''; }
@@ -3300,8 +3410,8 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
     rules: function () {
       var keys = Object.keys(C.DEFAULT_SETTINGS).filter(function (k) { return k !== 'GridSync'; });
       return '<div class="page-head"><div><p>Changes apply immediately for everyone and are recorded in the audit log.</p></div></div><section class="panel"><div class="panel-b"><div class="fgrid">' + keys.map(function (k) {
-        var v = S.settings[k], id = 'st-' + k, input = /Days$|PerDay$/.test(k) ? '<input id="' + id + '" class="input" type="number" min="0" max="999" data-st="' + k + '" value="' + esc(v) + '">' : k === 'Environment' ? '<select id="' + id + '" class="input" data-st="' + k + '">' + opts(['PROTOTYPE', 'PRODUCTION'], v) + '</select>' : '<input id="' + id + '" class="input" data-st="' + k + '" value="' + esc(v) + '">';
-        return '<div><label class="lbl" for="' + id + '">' + esc(({ Timezone: 'Timezone', Environment: 'Environment', SecondApprover: 'Second Level Approver (printed on every Time Off Request)', SessionHours: 'Session length (hours): how long people stay signed in', GridUrl: 'Schedule Google Sheet link (team leads and WFM only)', LeaveLimitPerDay: 'Leave limit per campaign per day (0 = no limit)' })[k] || k) + '</label>' + input + '<div class="hint">' + esc(C.DEFAULT_SETTINGS[k][1]) + '</div><div class="err" id="e-' + k + '" hidden></div></div>';
+        var v = S.settings[k], id = 'st-' + k, input = /Days$|PerDay$/.test(k) ? '<input id="' + id + '" class="input" type="number" min="0" max="999" data-st="' + k + '" value="' + esc(v) + '">' : k === 'Environment' ? '<select id="' + id + '" class="input" data-st="' + k + '">' + opts(['PROTOTYPE', 'PRODUCTION'], v) + '</select>' : k === 'HolidayCountries' ? '<select id="' + id + '" class="input" data-st="' + k + '">' + opts([['PH,US', 'Philippines and US'], ['PH', 'Philippines only'], ['US', 'US only'], ['', 'None']], v) + '</select>' : k === 'HolidayList' ? '<textarea id="' + id + '" class="input mono" rows="5" data-st="' + k + '" placeholder="2027-03-20 PH Eid\'l Fitr | Regular">' + esc(v) + '</textarea>' : '<input id="' + id + '" class="input" data-st="' + k + '" value="' + esc(v) + '">';
+        return '<div' + (k === 'HolidayList' ? ' class="span2"' : '') + '><label class="lbl" for="' + id + '">' + esc(({ Timezone: 'Timezone', Environment: 'Environment', SecondApprover: 'Second Level Approver (printed on every Time Off Request)', SessionHours: 'Session length (hours): how long people stay signed in', GridUrl: 'Schedule Google Sheet link (team leads and WFM only)', LeaveLimitPerDay: 'Leave limit per campaign per day (0 = no limit)', HolidayCountries: 'Holidays shown on the schedule and calendars', HolidayList: 'Extra or hidden holidays' })[k] || k) + '</label>' + input + '<div class="hint">' + esc(C.DEFAULT_SETTINGS[k][1]) + '</div><div class="err" id="e-' + k + '" hidden></div></div>';
       }).join('') + '</div><div class="row" style="margin-top:16px"><button class="btn btn-primary" data-act="saveSettings">Save settings</button></div></div></section>';
     },
     audit: function (f) {
