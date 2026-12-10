@@ -778,6 +778,7 @@ body{font-family:var(--font)} .topbar h1{font-weight:800;letter-spacing:-.02em}
 .pf-foot{margin-top:10px;border-top:1px solid #C9D1DC;padding-top:4px;font-size:7.5pt;color:#555;display:flex;justify-content:space-between}
 .pf-more{font-size:8pt;color:#555;font-style:italic}
 .staff-pill{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700;background:#EEE8FE;color:#5B3FB8;vertical-align:1px}.lvn.lvn-staff{border-style:dashed}
+.lv-sec{font-size:14px;font-weight:700;margin:16px 0 8px}
 </style>
 </head>
 <body>
@@ -1467,7 +1468,7 @@ var AGSCore = (function () {
   // ---------- leave ----------
   H.requestLeave = { write: true, fn: function (ctx, p) {
     if (p.self) return requestStaffLeave(ctx, p);
-    if (isAgentRole(ctx.user) && p.record) p.record.Portion = 'Full day';   // agents file full days only
+    if ((isAgentRole(ctx.user) || p.self) && p.record) p.record.Portion = 'Full day';   // agents and own staff leave: full days only
     var errors = {}, f = sanitize('leaves', p.record || {}, errors, ''), aid = isAgentRole(ctx.user) ? ctx.user.agentId : f.AgentID;
     if (!isAgentRole(ctx.user) && !capabilities(ctx.user).approveLeave) forbid('Not allowed.');
     var a = aid ? ctx.find('agents', aid) : null; if (!a || a.ArchivedAt || !ctx.visible('agents', a)) errors.AgentID = 'Select the agent.';
@@ -2708,23 +2709,31 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
           '<div class="rq-act"><button class="btn btn-soft" data-act="vlPdf" data-id="' + esc(l.LeaveID) + '">' + icon('download') + 'Download form</button>' + (l.Status === 'Pending' ? '<small class="sprout-hint">File in Sprout with this PDF</small>' : '') + (C.activeLeave(l) && ds[0] >= S.today ? '<button class="btn btn-ghost" data-act="vlCancel" data-id="' + esc(l.LeaveID) + '">Cancel</button>' : '') + '</div></div>'; }).join('') : '<section class="card">' + emptyState('No requests yet', 'Your leave requests will show here.') + '</section>') + '</div>';
     }
     var pend = list.filter(function (l) { return l.Status === 'Pending'; });
-    var waitTl = S.user.role === 'ADMIN' ? pend.filter(function (l) { return !canDecide(l); }).length : 0;
+    // Admin: requests still with the team lead are shown under the ready ones, with Decline only
+    var waitList = S.user.role === 'ADMIN' ? pend.filter(function (l) { return !canDecide(l); }) : [];
     pend = pend.filter(canDecide);
     var tabs = [['pending', 'To approve · ' + pend.length], ['all', 'All requests'], ['cal', 'Calendar']].concat(own ? [['mine', 'My leave']] : []);
     var head = '<div class="page-head"><div class="ph-tip">' + infoTip('Approve or decline your team\'s leave. Agents are told in the app, and file the leave in Sprout with the Time Off Request PDF.') + '</div><div class="actions">' + (own ? '<button class="btn" data-act="requestVl" data-self="1">Request my leave</button>' : '') + '<button class="btn btn-primary" data-act="requestVl">Request for an agent</button></div></div>' +
       '<div class="seg" role="group" aria-label="View">' + tabs.map(function (t) { return '<button data-act="leaveTab" data-v="' + t[0] + '" aria-pressed="' + (f.tab === t[0]) + '">' + esc(t[1]) + '</button>'; }).join('') + '</div>';
     if (f.tab === 'cal') return head + staffCalendar(m, list);
-    var rows = (f.tab === 'pending' ? pend : list).slice().sort(function (a, b) { return a.Dates < b.Dates ? (f.tab === 'pending' ? -1 : 1) : (f.tab === 'pending' ? 1 : -1); });
-    if (f.tab === 'pending' && waitTl) head += '<p class="small muted" style="margin:8px 0">' + plural(waitTl, 'more request') + ' waiting for the team lead first (see All requests).</p>';
-    if (!rows.length) return head + '<section class="card">' + emptyState(f.tab === 'pending' ? 'Nothing to approve' : 'No requests yet', '') + '</section>';
-    return head + '<section class="card card-flush"><div class="table-wrap"><table class="t t2"><thead><tr><th>Dates</th><th>Agent</th><th>Type</th><th>Status</th><th></th></tr></thead><tbody>' + rows.map(function (l) {
+    var byDate = function (asc) { return function (a, b) { return a.Dates < b.Dates ? (asc ? -1 : 1) : (asc ? 1 : -1); }; };
+    var table = function (rows, waiting) { return '<section class="card card-flush"><div class="table-wrap"><table class="t t2"><thead><tr><th>Dates</th><th>Agent</th><th>Type</th><th>Status</th><th></th></tr></thead><tbody>' + rows.map(function (l) {
       var ds = C.leaveDates(l.Dates), full = !C.isStaffLeave(l) && LOAD_LIMIT() && ds.some(function (d) { return loadOn(l.CampaignID, d) > LOAD_LIMIT(); });
       return '<tr><td><b>' + esc(rangeText(ds)) + '</b><div class="t-sub">' + plural(ds.length, 'day') + ' · ' + esc(l.Portion) + (full ? ' · <span class="g-warn">over the daily limit</span>' : '') + '</div><div class="t-sub filed">' + esc(filedText(l.CreatedAt)) + '</div></td><td><b>' + esc(whoName(l)) + '</b>' + (C.isStaffLeave(l) ? ' <span class="staff-pill">' + esc(l.StaffRole || 'Staff') + '</span>' : '') + '<div class="t-sub">' + esc(whoSub(l)) + '</div></td>' +
         '<td>' + esc(l.LeaveType === 'Other' ? 'Other: ' + l.OtherType : l.LeaveType) + (l.Reason ? '<div class="t-sub">' + esc(l.Reason) + '</div>' : '') + '</td><td>' + statusPill(l.Status, l) + (l.FirstDecidedBy ? '<div class="t-sub">Team lead: ' + esc(l.FirstDecidedBy) + '</div>' : '') + (l.Status === 'Pending' && !C.isStaffLeave(l) && l.TeamLeadID && !l.FirstDecidedBy ? '<div class="t-sub">Waiting for the team lead</div>' : '') + (l.DecidedBy ? '<div class="t-sub">' + esc(l.DecidedBy) + '</div>' : '') + '</td>' +
         '<td class="t-act"><button class="btn btn-sm btn-soft" data-act="vlPdf" data-id="' + esc(l.LeaveID) + '">Form</button>' +
-        (l.Status === 'Pending' && canDecide(l) ? '<button class="btn btn-sm btn-primary" data-act="vlDecide" data-v="Approved" data-id="' + esc(l.LeaveID) + '">Approve</button><button class="btn btn-sm" data-act="vlDecide" data-v="Declined" data-id="' + esc(l.LeaveID) + '">Decline</button>' : '') +
+        (l.Status === 'Pending' && canDecide(l) ? '<button class="btn btn-sm btn-primary" data-act="vlDecide" data-v="Approved" data-id="' + esc(l.LeaveID) + '">Approve</button><button class="btn btn-sm" data-act="vlDecide" data-v="Declined" data-id="' + esc(l.LeaveID) + '">Decline</button>' : waiting ? '<button class="btn btn-sm" data-act="vlDecide" data-v="Declined" data-id="' + esc(l.LeaveID) + '">Decline</button>' : '') +
         (C.activeLeave(l) ? '<button class="btn btn-sm btn-ghost" data-act="vlCancel" data-id="' + esc(l.LeaveID) + '">Cancel</button>' : '') + '</td></tr>';
-    }).join('') + '</tbody></table></div></section>';
+    }).join('') + '</tbody></table></div></section>'; };
+    if (f.tab === 'pending') {
+      var ready = pend.slice().sort(byDate(true)), wait = waitList.slice().sort(byDate(true));
+      var html = head + (waitList.length || ready.length ? '<h3 class="lv-sec">Ready for your approval · ' + ready.length + '</h3>' : '') + (ready.length ? table(ready, false) : '<section class="card">' + emptyState('Nothing to approve', waitList.length ? 'Requests appear here once their team lead approves them.' : '') + '</section>');
+      if (wait.length) html += '<h3 class="lv-sec">Waiting for the team lead · ' + wait.length + '</h3><p class="small muted" style="margin:-4px 0 8px">The team lead approves these first. You can decline one now if the dates cannot be granted.</p>' + table(wait, true);
+      return html;
+    }
+    var rows = list.slice().sort(byDate(false));
+    if (!rows.length) return head + '<section class="card">' + emptyState('No requests yet', '') + '</section>';
+    return head + table(rows, false);
   };
   function staffCalendar(m, list) {
     var lim = LOAD_LIMIT();
@@ -2745,7 +2754,7 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
       body: '<div class="fgrid">' + (staff ? '<div class="span2"><label class="lbl req" for="vl-a">Agent</label><select id="vl-a" class="input">' + opts(scopedAgents().map(function (x) { return [x.AgentID, x.FullName + ' · ' + campName(x.CampaignID)]; }), '', 'Select the agent') + '</select><div class="err" id="vl-e-AgentID" hidden></div></div>' : '') +
         '<div><label class="lbl req" for="vl-from">First day</label><input id="vl-from" class="input" type="date" value="' + esc(C.addDays(S.today, 7)) + '"></div><div><label class="lbl req" for="vl-to">Last day</label><input id="vl-to" class="input" type="date" value="' + esc(C.addDays(S.today, 7)) + '"><div class="err" id="vl-e-Dates" hidden></div></div>' +
         '<div class="span2"' + (self ? ' hidden' : '') + '><label class="check"><input type="checkbox" id="vl-skip"' + (self ? '' : ' checked') + '> Skip my rest days</label></div><div class="span2"><div class="small" id="vl-info"></div></div>' +
-        (staff || self ? '<div><label class="lbl req" for="vl-p">AM / PM / Full day</label><select id="vl-p" class="input">' + opts(C.LISTS.Portion, 'Full day') + '</select></div>' : '') +   // agents file full days
+        (staff && !self ? '<div><label class="lbl req" for="vl-p">AM / PM / Full day</label><select id="vl-p" class="input">' + opts(C.LISTS.Portion, 'Full day') + '</select></div>' : '') +   // agents file full days
         '<div><label class="lbl req" for="vl-t">Type of leave</label><select id="vl-t" class="input">' + opts(C.LISTS.LeaveType, 'VL') + '</select><div class="err" id="vl-e-LeaveType" hidden></div></div>' +
         '<div class="span2" id="vl-o-wrap" hidden><label class="lbl req" for="vl-o">Other type</label><input id="vl-o" class="input" maxlength="80"><div class="err" id="vl-e-OtherType" hidden></div></div>' +
         '<div class="span2"><label class="lbl" for="vl-r">Reason for leave</label><textarea id="vl-r" class="input" rows="2" maxlength="1000"></textarea></div></div>' +
