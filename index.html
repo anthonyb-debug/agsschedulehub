@@ -793,6 +793,35 @@ body{font-family:var(--font)} .topbar h1{font-weight:800;letter-spacing:-.02em}
 .mc-hol{display:flex;gap:2px;justify-content:center} .mc-hol .hol{margin-right:0;font-size:8.5px;padding:1px 3px}
 .cal-ruled .mc-staff b{display:flex;align-items:center;gap:4px} .hol-nm{display:block;font-size:10px;font-weight:600;color:var(--muted);line-height:1.2;margin:1px 0 2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
 .hol-today{padding:12px 16px}
+
+/* design pass: slim sync bar, attention chip, one-line legend */
+.sync-slim{padding:8px 12px;gap:10px;flex-wrap:wrap} .sync-slim .sb-t{min-width:200px} .sync-slim .sb-t b{font-size:13.5px;font-weight:600}
+.sb-ic{display:inline-flex;width:28px;height:28px;border-radius:8px;align-items:center;justify-content:center;background:var(--ok-soft);color:var(--ok);flex:none} .sb-ic svg{width:16px;height:16px}
+.sb-act{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
+.attn-chip{display:inline-flex;align-items:center;gap:6px;border:1px solid #F0CF8E;background:#FFF6E5;color:#7A4B00;border-radius:999px;padding:4px 10px 4px 6px;font:600 12.5px var(--font);cursor:pointer}
+.attn-chip i{font-style:normal;display:inline-flex;width:18px;height:18px;border-radius:50%;background:#E59E1B;color:#fff;align-items:center;justify-content:center;font-size:11px;font-weight:800} .attn-chip .chev{font-size:10px;opacity:.7}
+:root[data-theme="dark"] .attn-chip{background:#2b2312;border-color:#5a4520;color:#F2C97A}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .attn-chip{background:#2b2312;border-color:#5a4520;color:#F2C97A}}
+.legend-1{margin:6px 0 8px;gap:6px 14px} .codes-btn{font-size:12px;font-weight:600;margin-left:auto}
+/* summary row: big on-shift number, small leave / short badges */
+.sg2-sum .sum-k{display:flex;flex-direction:column;gap:1px;line-height:1.2} .sg2-sum .sum-k b{font-size:12px;color:var(--ink-2)} .sg2-sum .sum-k small{font-size:10.5px;color:var(--muted);font-weight:600}
+.sg2-sum span b{font-size:13px} .sum-x{display:flex;gap:2px;justify-content:center;margin-top:1px}
+.sum-lv,.sum-short{font-style:normal;display:inline-block;font-size:10px;font-weight:800;line-height:1;padding:2px 4px;border-radius:4px}
+.sum-lv{background:var(--t-leave);color:var(--t-leave-i)} .sum-short{background:#FDECEA;color:#B42318}
+:root[data-theme="dark"] .sum-short{background:#3a1d1a;color:#FF9C8F} @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .sum-short{background:#3a1d1a;color:#FF9C8F}}
+.sg2-sum span.under::after{content:none} .sg2-sum span.under{background:transparent;box-shadow:inset 0 -2px 0 #E5483B} .sg2-sum span.under b{color:#B42318}
+:root[data-theme="dark"] .sg2-sum span.under{background:transparent} :root[data-theme="dark"] .sg2-sum span.under b{color:#FF9C8F}
+/* 4. today: an outline that does not dim the cells */
+.today-band{background:transparent;border:2px solid var(--today-edge);border-top:0;z-index:3}
+:root{--today-edge:rgba(47,111,235,.7)} :root[data-theme="dark"]{--today-edge:rgba(120,165,255,.75)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--today-edge:rgba(120,165,255,.75)}}
+/* 5. settings groups */
+.set-group{margin-bottom:14px} .set-h{display:flex;flex-direction:column;gap:2px;padding:14px 18px 0} .set-h b{font-size:15px} .set-h small{color:var(--muted);font-size:12.5px} .set-group .panel-b{padding-top:12px} .set-save{position:sticky;bottom:0;justify-content:flex-end;background:var(--bg);padding:10px 0;margin-top:4px;border-top:1px solid var(--rule);z-index:5}
+/* 6. leave page */
+.lv-intro{color:var(--muted);font-size:13px;margin:0;max-width:640px}
+.tab-n{display:inline-flex;min-width:18px;height:18px;padding:0 5px;border-radius:999px;align-items:center;justify-content:center;font-size:11px;font-weight:800;background:var(--neutral-soft);color:var(--muted);margin-left:4px;box-sizing:border-box}
+.tab-n.has{background:#D92D20;color:#fff}
+.lvn-more{display:inline-block;margin-top:2px;font-size:11px;font-weight:700;color:var(--accent);cursor:default}
 </style>
 </head>
 <body>
@@ -2821,9 +2850,9 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
     // Admin: requests still with the team lead are shown under the ready ones, with Decline only
     var waitList = S.user.role === 'ADMIN' ? pend.filter(function (l) { return !canDecide(l); }) : [];
     pend = pend.filter(canDecide);
-    var tabs = [['pending', 'To approve · ' + pend.length], ['all', 'All requests'], ['cal', 'Calendar']].concat(own ? [['mine', 'My leave']] : []);
-    var head = '<div class="page-head"><div class="ph-tip">' + infoTip('Approve or decline your team\'s leave. Agents are told in the app, and file the leave in Sprout with the Time Off Request PDF.') + '</div><div class="actions">' + (own ? '<button class="btn" data-act="requestVl" data-self="1">Request my leave</button>' : '') + '<button class="btn btn-primary" data-act="requestVl">Request for an agent</button></div></div>' +
-      '<div class="seg" role="group" aria-label="View">' + tabs.map(function (t) { return '<button data-act="leaveTab" data-v="' + t[0] + '" aria-pressed="' + (f.tab === t[0]) + '">' + esc(t[1]) + '</button>'; }).join('') + '</div>';
+    var tabs = [['pending', 'To approve', pend.length], ['all', 'All requests'], ['cal', 'Calendar']].concat(own ? [['mine', 'My leave']] : []);
+    var head = '<div class="page-head"><div><p class="lv-intro">Approve or decline ' + (S.user.role === 'ADMIN' ? 'leave requests' : 'your team\'s leave') + '. Agents are told in the app, and file the leave in Sprout with the Time Off Request PDF.</p></div><div class="actions">' + (own ? '<button class="btn" data-act="requestVl" data-self="1">Request my leave</button>' : '') + '<button class="btn btn-primary" data-act="requestVl">Request for an agent</button></div></div>' +
+      '<div class="seg" role="group" aria-label="View">' + tabs.map(function (t) { return '<button data-act="leaveTab" data-v="' + t[0] + '" aria-pressed="' + (f.tab === t[0]) + '">' + esc(t[1]) + (t.length > 2 ? ' <span class="tab-n' + (t[2] ? ' has' : '') + '" aria-label="' + t[2] + ' to approve">' + t[2] + '</span>' : '') + '</button>'; }).join('') + '</div>';
     if (f.tab === 'cal') return head + staffCalendar(m, list);
     var byDate = function (asc) { return function (a, b) { return a.Dates < b.Dates ? (asc ? -1 : 1) : (asc ? 1 : -1); }; };
     var table = function (rows, waiting) { return '<section class="card card-flush"><div class="table-wrap"><table class="t t2"><thead><tr><th>Dates</th><th>Agent</th><th>Type</th><th>Status</th><th></th></tr></thead><tbody>' + rows.map(function (l) {
@@ -2849,7 +2878,7 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
     return '<section class="card cal-ruled"><div class="card-h"><b>' + esc(monthLabel(m)) + '</b><small class="muted">' + (lim ? 'Limit ' + lim + ' per campaign per day' : 'No daily limit') + ' · solid = approved, outlined = requested</small></div><div class="legend2" style="margin:0 0 8px">' + holLegend() + '</div>' + monthGrid(m, function (d) {
       var on = list.filter(function (l) { return C.activeLeave(l) && C.leaveDates(l.Dates).indexOf(d) >= 0; }), byC = {}; on.forEach(function (l) { if (!C.isStaffLeave(l)) byC[l.CampaignID] = (byC[l.CampaignID] || 0) + 1; });
       var over = lim && Object.keys(byC).some(function (c) { return byC[c] > lim; });
-      return '<div class="mc mc-staff' + (d === S.today ? ' mc-today' : '') + (over ? ' mc-over' : '') + '"' + (hols(d).length ? ' data-tip="' + esc(holText(d)) + '"' : '') + '><b>' + (+d.slice(8, 10)) + (hols(d).length ? '<span class="mc-hol">' + holBadges(d) + '</span>' : '') + '</b>' + (hols(d).length ? '<small class="hol-nm">' + esc(hols(d).map(function (h) { return h.name; }).filter(function (n, i, a) { return a.indexOf(n) === i; }).join(' · ')) + '</small>' : '') + on.slice(0, 3).map(function (l) { return '<span class="lvn ' + (l.Status === 'Approved' ? 'lvn-ok' : 'lvn-req') + (C.isStaffLeave(l) ? ' lvn-staff' : '') + '" title="' + esc(whoName(l) + ' · ' + l.LeaveType + ' · ' + l.Status) + '">' + esc(agName(l.AgentID).split(',')[0]) + '</span>'; }).join('') + (on.length > 3 ? '<small>+' + (on.length - 3) + '</small>' : '') + '</div>';
+      return '<div class="mc mc-staff' + (d === S.today ? ' mc-today' : '') + (over ? ' mc-over' : '') + '"' + (hols(d).length ? ' data-tip="' + esc(holText(d)) + '"' : '') + '><b>' + (+d.slice(8, 10)) + (hols(d).length ? '<span class="mc-hol">' + holBadges(d) + '</span>' : '') + '</b>' + (hols(d).length ? '<small class="hol-nm">' + esc(hols(d).map(function (h) { return h.name; }).filter(function (n, i, a) { return a.indexOf(n) === i; }).join(' · ')) + '</small>' : '') + on.slice(0, 3).map(function (l) { return '<span class="lvn ' + (l.Status === 'Approved' ? 'lvn-ok' : 'lvn-req') + (C.isStaffLeave(l) ? ' lvn-staff' : '') + '" title="' + esc(whoName(l) + ' · ' + l.LeaveType + ' · ' + l.Status) + '">' + esc(agName(l.AgentID).split(',')[0]) + '</span>'; }).join('') + (on.length > 3 ? '<small class="lvn-more" tabindex="0" data-tip="' + esc(on.slice(3).map(function (l) { return whoName(l) + ' · ' + l.LeaveType + ' · ' + l.Status; }).join('\n')) + '">+' + (on.length - 3) + ' more</small>' : '') + '</div>';
     }) + '</section>';
   }
   // ================= Leave (VL) =================
@@ -3212,17 +3241,17 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
           return '<button class="sg2-c tile-' + tn + (lv && !ok ? ' mc-req' : '') + (d === S.today ? ' is-today' : '') + (/Sat|Sun/.test(wdShort(d)) ? ' is-we' : '') + (hols(d).length ? ' is-hol' : '') + (match(lv && !ok ? 'leave' : tn) ? '' : ' dim') + '" data-act="' + opts.act + '" data-a="' + esc(p.AgentID) + '" data-d="' + d + '" data-tip="' + esc(cellTip(p.FullName, d, x, lv)) + '" aria-label="' + esc(cellTip(p.FullName, d, x, lv).replace(/\n/g, '. ')) + '">' + esc(label) + (warn ? '<i class="sg2-w">!</i>' : '') + '</button>';
         }).join('') + '</div>';
       }).join('');
-      var sums = opts.staff ? '<div class="sg2-row sg2-sum" style="' + cols + '"><span>On shift · on leave' + (target ? ' · target ' + target : '') + '</span>' + dates.map(function (d) {
+      var sums = opts.staff ? '<div class="sg2-row sg2-sum" style="' + cols + '"><span class="sum-k"><b>On shift</b><small><i class="sum-lv">n</i> on leave' + (target ? ' · <i class="sum-short">−n</i> below target ' + target : '') + '</small></span>' + dates.map(function (d) {
         var on = 0, lv = 0; list.forEach(function (p) { var l = opts.leave(p.AgentID, d), x = opts.get(p.AgentID, d); if (l && l.Status === 'Approved') lv++; else if (x && x.Shift && !C.shiftInfo(x.Shift).off) on++; });
         var cov = (S.data.coverage || {})[cid + '|' + d], all = cov === undefined ? on : cov, under = target && all < target;
         var tipTxt = dLabel(d) + '\n' + (cov !== undefined && cov !== on ? 'Campaign: ' + all + ' on shift · your view: ' + on : all + ' on shift') + (target ? '\nTarget ' + target + (under ? ' · short by ' + (target - all) : ' · met') : '');
-        return '<span class="' + (d === S.today ? 'is-today' : '') + (under ? ' under' : '') + '" data-tip="' + esc(tipTxt) + '">' + on + (lv ? ' · ' + lv : '') + '</span>';
+        return '<span class="' + (d === S.today ? 'is-today' : '') + (under ? ' under' : '') + '" data-tip="' + esc(tipTxt) + '"><b>' + on + '</b>' + (lv || under ? '<span class="sum-x">' + (lv ? '<i class="sum-lv" title="' + lv + ' on leave">' + lv + '</i>' : '') + (under ? '<i class="sum-short" title="Short by ' + (target - all) + '">−' + (target - all) + '</i>' : '') + '</span>' : '') + '</span>';
       }).join('') + '</div>' : '';
       return '<div class="sg2-g"><div class="sg2-gh">' + esc(campName(cid)) + (target && opts.staff ? ' <small class="muted">· target ' + target + ' on shift per day</small>' : '') + '</div>' + rows + sums + '</div>';
     }).join('');
     return '<section class="card card-flush"><div class="sg2-wrap"><div class="sg2' + (g.dense ? ' dense' : '') + '" style="' + width + '">' + head + body + '</div></div></section>';
   }
-  function legend() { return '<div class="legend2"><span><i class="tile-day"></i>Day</span><span><i class="tile-mid"></i>Mid</span><span><i class="tile-night"></i>Night</span><span><i class="tile-off"></i>Rest day</span><span><i class="tile-leave"></i>Leave</span><span><i class="mc-req-k"></i>Leave requested</span>' + holLegend() + '<span class="muted">Hover a day for the breaks and lunch.</span></div>' + leaveCodeLegend(); }
+  function legend() { var open = !!gridState().codes; return '<div class="legend2 legend-1"><span><i class="tile-day"></i>Day</span><span><i class="tile-mid"></i>Mid</span><span><i class="tile-night"></i>Night</span><span><i class="tile-off"></i>Rest day</span><span><i class="tile-leave"></i>Leave</span><span><i class="mc-req-k"></i>Requested</span>' + holLegend() + '<button class="link codes-btn" data-act="lvCodes" aria-expanded="' + open + '">Leave codes ' + (open ? '▴' : '▾') + '</button></div>' + (open ? leaveCodeLegend() : ''); }
   // Leave in the grids shows its type, as in the schedule sheet: VL, SL, SPL, CH, HO, PL, ML, MCL, BL, LV.
   var LEAVE_FULL = { VL: 'Vacation Leave', SL: 'Sick Leave', SPL: 'Solo Parent Leave', CH: 'Client Holiday', HO: 'Holiday Off', PL: 'Paternity Leave', ML: 'Maternity Leave', MCL: 'Magna Carta Leave', BL: 'Bereavement Leave', LV: 'Other leave' };
   function lvCode(lv) { return lv ? C.leaveCode(lv.LeaveType) : ''; }
@@ -3237,15 +3266,19 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
     var f = pf('schedule', { start: mondayOf(S.today) }); f.start = normStart(f.start);
     var dates = gridDates(f.start); ensureMonth(dates[0].slice(0, 7)); ensureMonth(dates[dates.length - 1].slice(0, 7));
     var gs = gridSync(), url = S.settings.GridUrl, probs = gs ? (gs.problems || []) : [], warns = gs ? (gs.warnings || []) : [];
-    var bar = '<section class="card sync-bar"><span class="ic ic-leave" aria-hidden="true">' + icon('refresh') + '</span><span class="sb-t"><b>' + (gs ? 'Synced with the Google Sheet · ' + esc(agoText(gs.at)) : 'Not synced with a Google Sheet yet') + ' ' + infoTip('Shifts are edited in the schedule sheet (team leads and WFM only; agents never see it). Breaks and lunch are set here, by the rules. Dates and shift times are PHT; the highlighted day is today in EST.') + '</b></span>' +
-      (url ? '<a class="btn btn-outline" href="' + esc(url) + '" target="_blank" rel="noopener">Open the sheet</a>' : '') + (isAdmin() ? '<button class="btn" data-act="prepMonth">Prepare next month</button>' : '') + '<button class="btn" data-act="printWeek">Print week</button><button class="btn btn-primary" data-act="syncNow">Sync now</button></section>' +
+    var nAttn = probs.length + warns.length;
+    var bar = '<section class="card sync-bar sync-slim"><span class="sb-ic" aria-hidden="true">' + icon('refresh') + '</span><span class="sb-t"><b>' + (gs ? 'Synced with the Google Sheet · ' + esc(agoText(gs.at)) : 'Not synced with a Google Sheet yet') + ' ' + infoTip('Shifts are edited in the schedule sheet (team leads and WFM only; agents never see it). Breaks and lunch are set here, by the rules. Dates and shift times are PHT; the highlighted day is today in EST. Hover a day in the grid for the breaks and lunch.') + '</b></span>' +
+      (nAttn ? '<button class="attn-chip" data-act="attnToggle" aria-expanded="' + !!f.attnOpen + '">' + '<i aria-hidden="true">!</i>' + plural(nAttn, 'cell') + ' need' + (nAttn === 1 ? 's' : '') + ' attention<span class="chev" aria-hidden="true">' + (f.attnOpen ? '▴' : '▾') + '</span></button>' : '') +
+      '<span class="sb-act">' + (url ? '<a class="btn btn-sm btn-outline" href="' + esc(url) + '" target="_blank" rel="noopener">Open the sheet</a>' : '') + (isAdmin() ? '<button class="btn btn-sm" data-act="prepMonth">Prepare next month</button>' : '') + '<button class="btn btn-sm" data-act="printWeek">Print week</button><button class="btn btn-sm btn-primary" data-act="syncNow">Sync now</button></span></section>' +
       (gs && gs.drafts && gs.drafts.length ? '<div class="draft-note" role="note"><b>Draft, not published yet:</b> ' + esc(gs.drafts.join(', ')) + '. Agents don\'t see ' + (gs.drafts.length === 1 ? 'this month' : 'these months') + ' until its Status (cell D1 of the tab) says READY.</div>' : '');
-    var attn = probs.length || warns.length ? '<section class="attn"><b>' + plural(probs.length + warns.length, 'cell') + ' in the sheet need' + (probs.length + warns.length === 1 ? 's' : '') + ' attention</b><ul>' +
+    var attn = nAttn && f.attnOpen ? '<section class="attn"><b>' + plural(probs.length + warns.length, 'cell') + ' in the sheet need' + (probs.length + warns.length === 1 ? 's' : '') + ' attention</b><ul>' +
       probs.concat(warns).slice(0, 8).map(function (x) { return '<li><b>' + esc((x.agent || '') + (x.date ? ' · ' + dLabel(x.date) : '')) + '</b> <span>' + esc(x.reason) + '</span> <small class="muted">' + esc((x.tab ? x.tab + ' · ' : '') + 'cell ' + x.cell) + '</small>' + (url ? ' <a href="' + esc(url) + '" target="_blank" rel="noopener">Show in sheet</a>' : '') + '</li>'; }).join('') + '</ul></section>' : '';
     var ags = scopedAgents();
     if (!ags.length) return bar + attn + '<section class="card">' + emptyState('No agents', isAdmin() ? 'Add agents in Settings → Agents.' : 'No agents are assigned to you yet.') + '</section>';
     return bar + attn + gridToolbar('sch', rangeLabel(dates)) + legend() + renderGrid({ dates: dates, people: ags, staff: true, act: 'editDay', get: dayOf, leave: leaveOn });
   };
+  ACT.attnToggle = function () { var f = S.f.schedule; f.attnOpen = !f.attnOpen; render(); };
+  ACT.lvCodes = function () { var g = gridState(); g.codes = !g.codes; render(); };
   ACT.schGo = function (el) { var f = S.f.schedule; f.start = stepStart(f.start, +el.dataset.d); var m2 = gridDates(f.start)[0].slice(0, 7); if (m2 >= monthAdd(S.today.slice(0, 7), -3) && m2 <= monthAdd(S.today.slice(0, 7), 3)) S.g.month = m2; render(); };
 
   // ---------- Team schedule (agents, read-only) ----------
@@ -3409,10 +3442,17 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = MemoryRe
     },
     rules: function () {
       var keys = Object.keys(C.DEFAULT_SETTINGS).filter(function (k) { return k !== 'GridSync'; });
-      return '<div class="page-head"><div><p>Changes apply immediately for everyone and are recorded in the audit log.</p></div></div><section class="panel"><div class="panel-b"><div class="fgrid">' + keys.map(function (k) {
+      var field = function (k) {
         var v = S.settings[k], id = 'st-' + k, input = /Days$|PerDay$/.test(k) ? '<input id="' + id + '" class="input" type="number" min="0" max="999" data-st="' + k + '" value="' + esc(v) + '">' : k === 'Environment' ? '<select id="' + id + '" class="input" data-st="' + k + '">' + opts(['PROTOTYPE', 'PRODUCTION'], v) + '</select>' : k === 'HolidayCountries' ? '<select id="' + id + '" class="input" data-st="' + k + '">' + opts([['PH,US', 'Philippines and US'], ['PH', 'Philippines only'], ['US', 'US only'], ['', 'None']], v) + '</select>' : k === 'HolidayList' ? '<textarea id="' + id + '" class="input mono" rows="5" data-st="' + k + '" placeholder="2027-03-20 PH Eid\'l Fitr | Regular">' + esc(v) + '</textarea>' : '<input id="' + id + '" class="input" data-st="' + k + '" value="' + esc(v) + '">';
         return '<div' + (k === 'HolidayList' ? ' class="span2"' : '') + '><label class="lbl" for="' + id + '">' + esc(({ Timezone: 'Timezone', Environment: 'Environment', SecondApprover: 'Second Level Approver (printed on every Time Off Request)', SessionHours: 'Session length (hours): how long people stay signed in', GridUrl: 'Schedule Google Sheet link (team leads and WFM only)', LeaveLimitPerDay: 'Leave limit per campaign per day (0 = no limit)', HolidayCountries: 'Holidays shown on the schedule and calendars', HolidayList: 'Extra or hidden holidays' })[k] || k) + '</label>' + input + '<div class="hint">' + esc(C.DEFAULT_SETTINGS[k][1]) + '</div><div class="err" id="e-' + k + '" hidden></div></div>';
-      }).join('') + '</div><div class="row" style="margin-top:16px"><button class="btn btn-primary" data-act="saveSettings">Save settings</button></div></div></section>';
+      };
+      var groups = [['Approvals', 'Who signs off leave after the team lead.', ['SecondApprover']], ['Leave', 'How much leave one campaign can take on the same day.', ['LeaveLimitPerDay']], ['Holidays', 'Marked on the schedule grid, the calendars and the leave form.', ['HolidayCountries', 'HolidayList']], ['Google Sheet', 'Where team leads and WFM edit the shifts.', ['GridUrl']], ['System', 'Time zone, sign-in and environment. Change with care.', ['Timezone', 'SessionHours', 'Environment']]];
+      var used = []; groups.forEach(function (g) { used = used.concat(g[2]); });
+      var rest = keys.filter(function (k) { return used.indexOf(k) < 0; }); if (rest.length) groups[groups.length - 1][2] = groups[groups.length - 1][2].concat(rest);
+      return '<div class="page-head"><div><p>Changes apply immediately for everyone and are recorded in the audit log.</p></div></div>' + groups.map(function (g) {
+        var ks = g[2].filter(function (k) { return keys.indexOf(k) >= 0; }); if (!ks.length) return '';
+        return '<section class="panel set-group"><div class="set-h"><b>' + esc(g[0]) + '</b><small>' + esc(g[1]) + '</small></div><div class="panel-b"><div class="fgrid">' + ks.map(field).join('') + '</div></div></section>';
+      }).join('') + '<div class="row set-save"><button class="btn btn-primary" data-act="saveSettings">Save settings</button></div>';
     },
     audit: function (f) {
       return '<div class="page-head"><div><p>Every change is recorded here: who, what and when.</p></div></div><div class="filters"><div class="f"><label for="au-actor">Actor email contains</label><input id="au-actor" class="input input-sm" value="' + esc(f.auActor || '') + '"></div><div class="f"><label for="au-action">Action</label><input id="au-action" class="input input-sm" placeholder="e.g. KPI_RECORDED" value="' + esc(f.auAction || '') + '"></div><div class="f"><label for="au-id">Record ID</label><input id="au-id" class="input input-sm" placeholder="CI-…" value="' + esc(f.auId || '') + '"></div><div class="f"><label>&nbsp;</label><button class="btn btn-sm btn-primary" data-act="loadAudit">Load entries</button></div></div>' +
